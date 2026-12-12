@@ -1,0 +1,12 @@
+[DEFAULT]
+log_dir = /var/log/keystone
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+
+[database]
+connection = mysql+pymysql://keystone:${KEYSTONE_DBPASS}@db/keystone
+
+[token]
+provider = fernet
+
+[oslo_messaging_notifications]
+driver = noop

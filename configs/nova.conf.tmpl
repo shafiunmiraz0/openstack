@@ -1,0 +1,73 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/nova
+state_path = /var/lib/nova
+instances_path = /var/lib/nova/instances
+use_neutron = true
+firewall_driver = nova.virt.firewall.NoopFirewallDriver
+metadata_workers = 2
+
+[api]
+auth_strategy = keystone
+
+[api_database]
+connection = mysql+pymysql://nova:${NOVA_DBPASS}@db/nova_api
+
+[database]
+connection = mysql+pymysql://nova:${NOVA_DBPASS}@db/nova
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = nova
+password = ${NOVA_PASS}
+
+[glance]
+api_servers = http://glance:9292
+
+[placement]
+region_name = RegionOne
+project_domain_name = Default
+project_name = service
+user_domain_name = Default
+auth_type = password
+username = placement
+password = ${PLACEMENT_PASS}
+auth_url = http://keystone:5000/v3
+
+[neutron]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+region_name = RegionOne
+project_name = service
+username = neutron
+password = ${NEUTRON_PASS}
+service_metadata_proxy = true
+metadata_proxy_shared_secret = ${METADATA_SECRET}
+
+[libvirt]
+connection_uri = qemu:///system
+virt_type = qemu
+cpu_mode = none
+
+[vnc]
+enabled = true
+server_listen = 0.0.0.0
+server_proxyclient_address = 127.0.0.1
+novncproxy_base_url = http://localhost:8080/novnc/vnc_auto.html
+
+[oslo_concurrency]
+lock_path = /var/lib/nova/tmp
+
+[scheduler]
+discover_hosts_in_cells_interval = 60
+
+[oslo_messaging_notifications]
+driver = noop

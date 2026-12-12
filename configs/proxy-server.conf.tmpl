@@ -1,0 +1,49 @@
+[DEFAULT]
+bind_ip = 0.0.0.0
+bind_port = 8080
+workers = 2
+user = swift
+swift_dir = /etc/swift
+log_name = swift-proxy
+log_facility = LOG_LOCAL0
+
+[pipeline:main]
+pipeline = catch_errors gatekeeper healthcheck proxy-logging cache authtoken keystoneauth proxy-logging proxy-server
+
+[app:proxy-server]
+use = egg:swift#proxy
+allow_account_management = true
+account_autocreate = true
+
+[filter:catch_errors]
+use = egg:swift#catch_errors
+
+[filter:gatekeeper]
+use = egg:swift#gatekeeper
+
+[filter:healthcheck]
+use = egg:swift#healthcheck
+
+[filter:proxy-logging]
+use = egg:swift#proxy_logging
+
+[filter:cache]
+use = egg:swift#memcache
+memcache_servers = memcached:11211
+
+[filter:authtoken]
+paste.filter_factory = keystonemiddleware.auth_token:filter_factory
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = swift
+password = ${SWIFT_PASS}
+memcached_servers = memcached:11211
+
+[filter:keystoneauth]
+use = egg:swift#keystoneauth
+operator_roles = admin,member,reader
+reseller_prefix = AUTH

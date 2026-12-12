@@ -1,0 +1,41 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/heat
+heat_metadata_server_url = http://heat-api-cfn:8000
+heat_waitcondition_server_url = http://heat-api-cfn:8000/v1/waitcondition
+stack_domain_admin = heat_domain_admin
+stack_domain_admin_password = ${HEAT_DOMAIN_PASS}
+stack_user_domain_name = heat
+auth_strategy = keystone
+
+[database]
+connection = mysql+pymysql://heat:${HEAT_DBPASS}@db/heat
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = heat
+password = ${HEAT_PASS}
+
+[trustee]
+auth_url = http://keystone:5000/v3
+auth_type = password
+user_domain_name = Default
+username = heat
+password = ${HEAT_PASS}
+
+[clients_keystone]
+auth_uri = http://keystone:5000
+
+# Everything runs on the Docker network, so service clients must use the
+# internal catalog rather than the nginx public URLs.
+[clients]
+endpoint_type = internalURL
+
+[oslo_messaging_notifications]
+driver = noop

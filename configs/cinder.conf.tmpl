@@ -1,0 +1,36 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+rootwrap_config = /etc/cinder/rootwrap.conf
+api_paste_config = /etc/cinder/api-paste.ini
+state_path = /var/lib/cinder
+auth_strategy = keystone
+log_dir = /var/log/cinder
+enabled_backends = lvm
+
+[database]
+connection = mysql+pymysql://cinder:${CINDER_DBPASS}@db/cinder
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = cinder
+password = ${CINDER_PASS}
+
+[lvm]
+volume_driver = cinder.volume.drivers.lvm.LVMVolumeDriver
+volume_group = cinder-volumes
+lvm_type = default
+target_protocol = iscsi
+target_helper = tgtadm
+volume_backend_name = lvm
+
+[oslo_concurrency]
+lock_path = /var/lib/cinder/tmp
+
+[oslo_messaging_notifications]
+driver = noop

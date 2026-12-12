@@ -1,0 +1,22 @@
+[DEFAULT]
+bind_ip = 0.0.0.0
+bind_port = 6202
+workers = 1
+user = swift
+swift_dir = /etc/swift
+devices = /srv/node
+mount_check = false
+log_name = swift-account
+log_facility = LOG_LOCAL1
+
+[pipeline:main]
+pipeline = healthcheck recon account-server
+
+[app:account-server]
+use = egg:swift#account
+
+[filter:healthcheck]
+use = egg:swift#healthcheck
+
+[filter:recon]
+use = egg:swift#recon

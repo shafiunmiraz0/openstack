@@ -1,0 +1,559 @@
+name: openstack-lab
+
+# ---------------------------------------------------------------------------
+# Shared defaults
+# ---------------------------------------------------------------------------
+x-common: &common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: openstack-lab/debian-antelope:latest
+  env_file:
+    - .env
+  networks:
+    - openstack
+  restart: unless-stopped
+
+# "Everything except the bootstrap/keystone/DB layers"
+x-ready: &ready
+  depends_on:
+    bootstrap:
+      condition: service_completed_successfully
+
+x-agent: &agent
+  privileged: true
+  security_opt:
+    - apparmor=unconfined
+  cap_add:
+    - NET_ADMIN
+    - SYS_ADMIN
+
+services:
+
+  # -------------------------------------------------------------------------
+  # Infrastructure
+  # -------------------------------------------------------------------------
+  db:
+    image: mariadb:11
+    hostname: db
+    command:
+      - --transaction-isolation=READ-COMMITTED
+      - --binlog-format=ROW
+      # Many OpenStack daemons (12 Nova conductor workers, Heat, etc.) keep
+      # pools open; the default 151 is too small for this lab.
+      - --max-connections=1000
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      KEYSTONE_DBPASS: ${KEYSTONE_DBPASS}
+      GLANCE_DBPASS: ${GLANCE_DBPASS}
+      PLACEMENT_DBPASS: ${PLACEMENT_DBPASS}
+      NOVA_DBPASS: ${NOVA_DBPASS}
+      NEUTRON_DBPASS: ${NEUTRON_DBPASS}
+      CINDER_DBPASS: ${CINDER_DBPASS}
+      HEAT_DBPASS: ${HEAT_DBPASS}
+      BARBICAN_DBPASS: ${BARBICAN_DBPASS}
+    volumes:
+      - db-data:/var/lib/mysql
+      - ./db/init.sh:/docker-entrypoint-initdb.d/01-openstack.sh:ro
+    networks:
+      - openstack
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBIT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBIT_PASS}
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    networks:
+      - openstack
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  memcached:
+    image: memcached:1.6
+    hostname: memcached
+    command: ["-m", "256", "-l", "0.0.0.0"]
+    networks:
+      - openstack
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # Identity
+  # -------------------------------------------------------------------------
+  keystone:
+    <<: *common
+    hostname: keystone
+    command: ["/opt/lab/start-keystone.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      memcached:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5000/v3 >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # One-shot: schemas, service catalog, users, flavors.
+  bootstrap:
+    <<: *common
+    hostname: bootstrap
+    command: ["/opt/lab/bootstrap.sh"]
+    restart: "no"
+    depends_on:
+      keystone:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      memcached:
+        condition: service_started
+
+  # -------------------------------------------------------------------------
+  # Image
+  # -------------------------------------------------------------------------
+  glance:
+    <<: [*common, *ready]
+    hostname: glance
+    command: ["/opt/lab/start-service.sh", "glance-api"]
+    volumes:
+      - glance-images:/var/lib/glance/images
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9292"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # -------------------------------------------------------------------------
+  # Placement
+  # -------------------------------------------------------------------------
+  placement:
+    <<: [*common, *ready]
+    hostname: placement
+    command: ["/opt/lab/start-service.sh", "placement-api", "--host", "0.0.0.0", "--port", "8778"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8778"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # -------------------------------------------------------------------------
+  # Compute control plane
+  # -------------------------------------------------------------------------
+  nova-api:
+    <<: [*common, *ready]
+    hostname: nova-api
+    command: ["/opt/lab/start-service.sh", "nova-api"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8774"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  nova-api-metadata:
+    <<: [*common, *ready]
+    hostname: nova-api-metadata
+    command: ["/opt/lab/start-service.sh", "nova-metadata-wsgi", "--host", "0.0.0.0", "--port", "8775"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8775"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  nova-scheduler:
+    <<: [*common, *ready]
+    hostname: nova-scheduler
+    command: ["/opt/lab/start-service.sh", "nova-scheduler"]
+
+  nova-conductor:
+    <<: [*common, *ready]
+    hostname: nova-conductor
+    command: ["/opt/lab/start-service.sh", "nova-conductor"]
+
+  nova-novncproxy:
+    <<: [*common, *ready]
+    hostname: nova-novncproxy
+    command: ["/opt/lab/start-service.sh", "nova-novncproxy"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 6080"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # One-shot: flavors need the Nova API, which only starts after bootstrap.
+  flavors:
+    <<: *common
+    hostname: flavors
+    command: ["/opt/lab/create-flavors.sh"]
+    restart: "no"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      nova-api:
+        condition: service_healthy
+
+  # -------------------------------------------------------------------------
+  # Two "compute nodes" (libvirt + nova-compute, experimental)
+  # -------------------------------------------------------------------------
+  compute1:
+    <<: *common
+    hostname: compute1
+    command: ["/opt/lab/start-nova-compute.sh"]
+    privileged: true
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=unconfined
+    devices:
+      - /dev/kvm:/dev/kvm
+    volumes:
+      - compute1-data:/var/lib/nova
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+  compute2:
+    <<: *common
+    hostname: compute2
+    command: ["/opt/lab/start-nova-compute.sh"]
+    privileged: true
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=unconfined
+    devices:
+      - /dev/kvm:/dev/kvm
+    volumes:
+      - compute2-data:/var/lib/nova
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+  # -------------------------------------------------------------------------
+  # Networking
+  # -------------------------------------------------------------------------
+  neutron-server:
+    <<: [*common, *ready]
+    hostname: neutron-server
+    command:
+      - /opt/lab/start-service.sh
+      - neutron-server
+      - --config-file
+      - /etc/neutron/neutron.conf
+      - --config-file
+      - /etc/neutron/plugins/ml2/ml2_conf.ini
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9696"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  neutron-linuxbridge-agent-1:
+    <<: [*common, *ready, *agent]
+    hostname: compute1
+    command:
+      - /opt/lab/start-neutron-agent.sh
+      - neutron-linuxbridge-agent
+      - --config-file
+      - /etc/neutron/neutron.conf
+      - --config-file
+      - /etc/neutron/plugins/ml2/linuxbridge_agent.ini
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      neutron-server:
+        condition: service_started
+
+  neutron-linuxbridge-agent-2:
+    <<: [*common, *ready, *agent]
+    hostname: compute2
+    command:
+      - /opt/lab/start-neutron-agent.sh
+      - neutron-linuxbridge-agent
+      - --config-file
+      - /etc/neutron/neutron.conf
+      - --config-file
+      - /etc/neutron/plugins/ml2/linuxbridge_agent.ini
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      neutron-server:
+        condition: service_started
+
+  neutron-dhcp-agent:
+    <<: [*common, *ready, *agent]
+    hostname: neutron-dhcp-agent
+    command:
+      - /opt/lab/start-neutron-agent.sh
+      - neutron-dhcp-agent
+      - --config-file
+      - /etc/neutron/neutron.conf
+      - --config-file
+      - /etc/neutron/dhcp_agent.ini
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      neutron-server:
+        condition: service_started
+
+  neutron-l3-agent:
+    <<: [*common, *ready, *agent]
+    hostname: neutron-l3-agent
+    command:
+      - /opt/lab/start-neutron-agent.sh
+      - neutron-l3-agent
+      - --config-file
+      - /etc/neutron/neutron.conf
+      - --config-file
+      - /etc/neutron/l3_agent.ini
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      neutron-server:
+        condition: service_started
+
+  neutron-metadata-agent:
+    <<: [*common, *ready, *agent]
+    hostname: neutron-metadata-agent
+    command:
+      - /opt/lab/start-neutron-agent.sh
+      - neutron-metadata-agent
+      - --config-file
+      - /etc/neutron/neutron.conf
+      - --config-file
+      - /etc/neutron/metadata_agent.ini
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      neutron-server:
+        condition: service_started
+
+  # -------------------------------------------------------------------------
+  # Block storage
+  # -------------------------------------------------------------------------
+  cinder-api:
+    <<: [*common, *ready]
+    hostname: cinder-api
+    command: ["/opt/lab/start-service.sh", "cinder-wsgi", "--host", "0.0.0.0", "--port", "8776"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8776"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  cinder-scheduler:
+    <<: [*common, *ready]
+    hostname: cinder-scheduler
+    command: ["/opt/lab/start-service.sh", "cinder-scheduler"]
+
+  cinder-volume:
+    <<: [*common, *ready]
+    hostname: cinder-volume
+    command: ["/opt/lab/start-cinder-volume.sh"]
+    privileged: true
+    volumes:
+      - cinder-volumes:/var/lib/cinder
+
+  # -------------------------------------------------------------------------
+  # Object storage (Swift): proxy + account/container/object servers
+  # -------------------------------------------------------------------------
+  swift-setup:
+    <<: *common
+    hostname: swift-setup
+    command: ["/opt/lab/swift-setup.sh"]
+    restart: "no"
+    environment:
+      SWIFT_ACCOUNT_IP: 172.28.0.201
+      SWIFT_CONTAINER_IP: 172.28.0.202
+      SWIFT_OBJECT_IP: 172.28.0.203
+    volumes:
+      - swift-state:/etc/swift
+      - swift-data:/srv/node
+
+  swift-proxy:
+    <<: [*common, *ready]
+    hostname: swift-proxy
+    command: ["/opt/lab/start-swift.sh", "swift-proxy-server", "/etc/swift/proxy-server.conf"]
+    networks:
+      openstack:
+        ipv4_address: 172.28.0.200
+    volumes:
+      - swift-state:/etc/swift
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      swift-setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8080"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  swift-account:
+    <<: *common
+    hostname: swift-account
+    command: ["/opt/lab/start-swift.sh", "swift-account-server", "/etc/swift/account-server.conf"]
+    networks:
+      openstack:
+        ipv4_address: 172.28.0.201
+    volumes:
+      - swift-state:/etc/swift
+      - swift-data:/srv/node
+    depends_on:
+      swift-setup:
+        condition: service_completed_successfully
+
+  swift-container:
+    <<: *common
+    hostname: swift-container
+    command: ["/opt/lab/start-swift.sh", "swift-container-server", "/etc/swift/container-server.conf"]
+    networks:
+      openstack:
+        ipv4_address: 172.28.0.202
+    volumes:
+      - swift-state:/etc/swift
+      - swift-data:/srv/node
+    depends_on:
+      swift-setup:
+        condition: service_completed_successfully
+
+  swift-object:
+    <<: *common
+    hostname: swift-object
+    command: ["/opt/lab/start-swift.sh", "swift-object-server", "/etc/swift/object-server.conf"]
+    networks:
+      openstack:
+        ipv4_address: 172.28.0.203
+    volumes:
+      - swift-state:/etc/swift
+      - swift-data:/srv/node
+    depends_on:
+      swift-setup:
+        condition: service_completed_successfully
+
+  # -------------------------------------------------------------------------
+  # Orchestration (Heat)
+  # -------------------------------------------------------------------------
+  heat-api:
+    <<: [*common, *ready]
+    hostname: heat-api
+    command: ["/opt/lab/start-heat.sh", "heat-api"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8004"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  heat-api-cfn:
+    <<: [*common, *ready]
+    hostname: heat-api-cfn
+    command: ["/opt/lab/start-heat.sh", "heat-api-cfn"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8000"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  heat-engine:
+    <<: [*common, *ready]
+    hostname: heat-engine
+    command: ["/opt/lab/start-heat.sh", "heat-engine"]
+
+  # -------------------------------------------------------------------------
+  # Key manager (Barbican)
+  # -------------------------------------------------------------------------
+  barbican-api:
+    <<: [*common, *ready]
+    hostname: barbican-api
+    command: ["/opt/lab/start-barbican.sh", "barbican-api"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9311"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  barbican-worker:
+    <<: [*common, *ready]
+    hostname: barbican-worker
+    command: ["/opt/lab/start-barbican.sh", "barbican-worker"]
+
+  # -------------------------------------------------------------------------
+  # Dashboard + edge proxy
+  # -------------------------------------------------------------------------
+  horizon:
+    <<: [*common, *ready]
+    hostname: horizon
+    command: ["/opt/lab/start-horizon.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  nginx:
+    image: nginx:1.27
+    hostname: nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      horizon:
+        condition: service_started
+      keystone:
+        condition: service_started
+      glance:
+        condition: service_started
+      placement:
+        condition: service_started
+      nova-api:
+        condition: service_started
+      nova-novncproxy:
+        condition: service_started
+      neutron-server:
+        condition: service_started
+      cinder-api:
+        condition: service_started
+      heat-api:
+        condition: service_started
+      heat-api-cfn:
+        condition: service_started
+      barbican-api:
+        condition: service_started
+      swift-proxy:
+        condition: service_started
+    networks:
+      - openstack
+    restart: unless-stopped
+
+networks:
+  openstack:
+    name: openstack-net
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  db-data:
+  rabbit-data:
+  glance-images:
+  compute1-data:
+  compute2-data:
+  cinder-volumes:
+  swift-state:
+  swift-data:

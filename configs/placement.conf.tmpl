@@ -1,0 +1,16 @@
+[placement_database]
+connection = mysql+pymysql://placement:${PLACEMENT_DBPASS}@db/placement
+
+[api]
+auth_strategy = keystone
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = placement
+password = ${PLACEMENT_PASS}

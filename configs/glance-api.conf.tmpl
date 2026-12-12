@@ -1,0 +1,28 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/glance
+
+[glance_store]
+stores = file,http
+default_store = file
+filesystem_store_datadir = /var/lib/glance/images
+
+[database]
+connection = mysql+pymysql://glance:${GLANCE_DBPASS}@db/glance
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = glance
+password = ${GLANCE_PASS}
+
+[paste_deploy]
+flavor = keystone
+
+[oslo_messaging_notifications]
+driver = noop

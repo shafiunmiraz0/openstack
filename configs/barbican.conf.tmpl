@@ -1,0 +1,28 @@
+[DEFAULT]
+sql_connection = mysql+pymysql://barbican:${BARBICAN_DBPASS}@db/barbican
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/barbican
+host_href = http://localhost:8080/key-manager
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = barbican
+password = ${BARBICAN_PASS}
+
+[secretstore]
+enabled_secretstore_plugins = store_crypto
+
+[crypto]
+enabled_crypto_plugins = simple_crypto
+
+[simple_crypto_plugin]
+kek = ${BARBICAN_KEK}
+
+[oslo_messaging_notifications]
+driver = noop

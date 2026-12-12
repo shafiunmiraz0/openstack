@@ -1,0 +1,33 @@
+[DEFAULT]
+core_plugin = ml2
+service_plugins = router
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+auth_strategy = keystone
+state_path = /var/lib/neutron
+log_dir = /var/log/neutron
+
+[api]
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = neutron
+password = ${NEUTRON_PASS}
+
+[database]
+connection = mysql+pymysql://neutron:${NEUTRON_DBPASS}@db/neutron
+
+[oslo_concurrency]
+lock_path = /var/lib/neutron/tmp
+
+[oslo_messaging_notifications]
+driver = noop
+
+# Debian ships the Linux Bridge driver as "experimental" in this release.
+[experimental]
+linuxbridge = true

@@ -1,0 +1,12 @@
+[ml2]
+type_drivers = flat,vlan
+tenant_network_types = flat
+mechanism_drivers = linuxbridge
+extension_drivers = port_security
+
+[ml2_type_flat]
+flat_networks = physnet1
+
+[securitygroup]
+enable_security_group = true
+firewall_driver = neutron.agent.linux.iptables_firewall.IptablesFirewallDriver

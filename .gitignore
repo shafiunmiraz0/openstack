@@ -1,0 +1,22 @@
+# Lab secrets: never commit the rendered .env
+.env
+
+# Local backups / editor droppings
+*.confbak
+*.bak
+*.orig
+*.rej
+*~
+*.swp
+.DS_Store
+
+# Python and runtime artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+
+# Local archives
+*.tgz
+*.tar.gz

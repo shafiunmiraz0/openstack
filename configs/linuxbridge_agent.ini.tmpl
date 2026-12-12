@@ -1,0 +1,9 @@
+[linux_bridge]
+physical_interface_mappings = physnet1:dummy0
+
+[vxlan]
+enable_vxlan = false
+
+[securitygroup]
+enable_security_group = true
+firewall_driver = neutron.agent.linux.iptables_firewall.IptablesFirewallDriver

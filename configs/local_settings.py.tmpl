@@ -1,0 +1,46 @@
+import os
+
+from django.utils.translation import gettext_lazy as _
+
+DEBUG = True
+SECRET_KEY = os.environ.get("HORIZON_SECRET_KEY", "horizon-lab-secret")
+ALLOWED_HOSTS = ["*"]
+
+OPENSTACK_HOST = "keystone"
+OPENSTACK_KEYSTONE_URL = "http://%s:5000/v3" % OPENSTACK_HOST
+# Horizon runs inside the Docker network, so it must use the internal
+# endpoints from the catalog. External clients use the nginx public URLs.
+OPENSTACK_ENDPOINT_TYPE = "internalURL"
+OPENSTACK_KEYSTONE_DEFAULT_ROLE = "member"
+OPENSTACK_KEYSTONE_MULTIDOMAIN_SUPPORT = True
+OPENSTACK_KEYSTONE_DEFAULT_DOMAIN = "Default"
+
+OPENSTACK_API_VERSIONS = {
+    "identity": 3,
+    "image": 2,
+    "volume": 3,
+    "compute": 2,
+}
+
+OPENSTACK_NEUTRON_NETWORK = {
+    "enable_router": False,
+    "enable_quotas": False,
+    "enable_ipv6": False,
+    "enable_distributed_router": False,
+    "enable_ha_router": False,
+    "enable_fip_topology_check": False,
+}
+
+TIME_ZONE = "UTC"
+WEBROOT = "/"
+STATIC_URL = "/static/"
+
+SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    }
+}
+
+COMPRESS_ENABLED = False
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"

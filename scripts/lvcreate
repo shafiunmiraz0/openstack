@@ -1,0 +1,13 @@
+#!/bin/sh
+# Container-safe lvcreate for the Cinder LVM backend.
+#
+# With no udev inside the container, lvcreate's default zeroing step fails
+# while looking for /dev/<vg>/<lv> (the symlink udev usually creates):
+#   "/dev/cinder-volumes/volume-...: not found: device not cleared"
+#
+# Create the LV without zeroing, then build the device node and symlink
+# ourselves so creation, deletion, and attach can use the normal paths.
+set -e
+
+/usr/sbin/lvcreate -Z n "$@"
+/opt/lab/lvm-mknodes.sh
