@@ -497,7 +497,7 @@ names are shown; on RHEL/SUSE the unit names are analogous.
 
 ---
 
-## Manual production install sequence (condensed)
+## Manual production install sequence (condensed) 
 
 ```bash
 # 0. host prep
