@@ -1,0 +1,23 @@
+# Designate default pool. designate-mdns serves the zones over DNS (port
+# 5354); the designate-bind container is a slave that transfers those zones
+# and answers on port 53. This mirrors the upstream bind9 backend model.
+- name: default
+  id: 794ccc2c-d751-44fe-b57f-8894c9f5c842
+  description: Default lab pool
+  attributes: {}
+  ns_records:
+    - hostname: ns1.lab.example.
+      priority: 1
+  targets:
+    - type: bind9
+      description: Lab BIND9 target
+      masters:
+        - host: designate-mdns
+          port: 5354
+      options:
+        host: designate-bind
+        port: 53
+        rndc_host: designate-bind
+        rndc_port: 953
+        rndc_key_file: /etc/designate/rndc.key
+        query_destination: designate-bind

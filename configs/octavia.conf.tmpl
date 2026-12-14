@@ -1,0 +1,71 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/octavia
+state_path = /var/lib/octavia
+
+[api_settings]
+bind_host = 0.0.0.0
+bind_port = 9876
+auth_strategy = keystone
+
+[database]
+connection = mysql+pymysql://octavia:${OCTAVIA_DBPASS}@db/octavia
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = octavia
+password = ${OCTAVIA_PASS}
+
+[service_auth]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = octavia
+password = ${OCTAVIA_PASS}
+region_name = RegionOne
+
+[controller_worker]
+amphora_driver = amphora_noop_driver
+compute_driver = compute_noop_driver
+network_driver = network_noop_driver
+volume_driver = volume_noop_driver
+image_driver = image_noop_driver
+
+[health_manager]
+bind_host = 0.0.0.0
+bind_port = 5555
+
+[house_keeping]
+[networking]
+[neutron]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = neutron
+password = ${NEUTRON_PASS}
+region_name = RegionOne
+endpoint_type = internalURL
+
+[nova]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = nova
+password = ${NOVA_PASS}
+region_name = RegionOne
+endpoint_type = internalURL
+
+[oslo_messaging_notifications]
+driver = noop

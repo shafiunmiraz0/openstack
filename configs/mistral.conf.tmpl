@@ -1,0 +1,29 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/mistral
+state_path = /var/lib/mistral
+auth_type = keystone
+
+[api]
+host = 0.0.0.0
+port = 8989
+
+[database]
+connection = mysql+pymysql://mistral:${MISTRAL_DBPASS}@db/mistral
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = mistral
+password = ${MISTRAL_PASS}
+
+[oslo_concurrency]
+lock_path = /var/lib/mistral
+
+[oslo_messaging_notifications]
+driver = noop

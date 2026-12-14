@@ -1,0 +1,63 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/manila
+state_path = /var/lib/manila
+auth_strategy = keystone
+rootwrap_config = /usr/share/manila-common/rootwrap.conf
+api_paste_config = /usr/share/manila-common/api-paste.ini
+enabled_share_backends = dummy
+enabled_share_protocols = NFS
+
+[database]
+connection = mysql+pymysql://manila:${MANILA_DBPASS}@db/manila
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = manila
+password = ${MANILA_PASS}
+
+[neutron]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = neutron
+password = ${NEUTRON_PASS}
+region_name = RegionOne
+endpoint_type = internalURL
+
+[nova]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = nova
+password = ${NOVA_PASS}
+region_name = RegionOne
+endpoint_type = internalURL
+
+[glance]
+api_servers = http://glance:9292
+
+[oslo_concurrency]
+lock_path = /var/lib/manila
+
+# Manila has no production "dummy" backend in Antelope; the upstream test
+# driver is the only all-software backend. It implements the API surface
+# (create/extend/snapshot/access) without exporting a real NFS mount.
+[dummy]
+share_driver = manila.tests.share.drivers.dummy.DummyDriver
+driver_handles_share_servers = false
+share_backend_name = dummy
+dummy_driver_default_driver_method_delay = 0
+
+[oslo_messaging_notifications]
+driver = noop

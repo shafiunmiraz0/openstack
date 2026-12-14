@@ -1,0 +1,39 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/aodh
+state_path = /var/lib/aodh
+
+[api]
+auth_mode = keystone
+paste_config = /usr/share/aodh-common/api-paste.ini
+
+[database]
+connection = mysql+pymysql://aodh:${AODH_DBPASS}@db/aodh
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = aodh
+password = ${AODH_PASS}
+
+[service_credentials]
+auth_url = http://keystone:5000/v3
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = aodh
+password = ${AODH_PASS}
+interface = internal
+region_name = RegionOne
+
+[oslo_concurrency]
+lock_path = /var/lib/aodh
+
+[oslo_messaging_notifications]
+driver = noop

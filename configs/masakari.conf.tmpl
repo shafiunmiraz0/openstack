@@ -1,0 +1,33 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/masakari
+state_path = /var/lib/masakari
+auth_strategy = keystone
+# oslo_service's WSGI loader reads the DEFAULT-scoped option; the [wsgi]
+# option below is masakari's own copy and is kept for parity with upstream.
+api_paste_config = /etc/masakari/api-paste.ini
+masakari_api_listen = 0.0.0.0
+masakari_api_listen_port = 15868
+
+[wsgi]
+api_paste_config = /etc/masakari/api-paste.ini
+
+[database]
+connection = mysql+pymysql://masakari:${MASAKARI_DBPASS}@db/masakari
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = masakari
+password = ${MASAKARI_PASS}
+
+[oslo_concurrency]
+lock_path = /var/lib/masakari
+
+[oslo_messaging_notifications]
+driver = noop

@@ -1,0 +1,11 @@
+[DEFAULT]
+log_dir = /var/log/freezer
+os_region_name = RegionOne
+os_identity_api_version = 3
+os_auth_url = http://keystone:5000/v3
+os_backup_url = http://freezer-api:9090
+os_project_domain_name = Default
+os_user_domain_name = Default
+os_username = freezer
+os_password = ${FREEZER_PASS}
+os_project_name = service

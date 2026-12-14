@@ -1,0 +1,74 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/ironic
+state_path = /var/lib/ironic
+auth_strategy = keystone
+# The fake-hardware type is the upstream all-software driver: it lets nodes,
+# ports, and deployments be created and inspected without a real BMC.
+enabled_hardware_types = fake-hardware
+enabled_bios_interfaces = fake
+enabled_boot_interfaces = fake
+enabled_console_interfaces = fake
+enabled_deploy_interfaces = fake
+enabled_inspect_interfaces = fake
+enabled_management_interfaces = fake
+enabled_network_interfaces = noop
+enabled_power_interfaces = fake
+enabled_raid_interfaces = fake
+enabled_rescue_interfaces = no-rescue
+enabled_storage_interfaces = noop
+enabled_vendor_interfaces = fake
+
+[api]
+host_ip = 0.0.0.0
+port = 6385
+
+[database]
+connection = mysql+pymysql://ironic:${IRONIC_DBPASS}@db/ironic
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = ironic
+password = ${IRONIC_PASS}
+
+[glance]
+api_servers = http://glance:9292
+
+[neutron]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = neutron
+password = ${NEUTRON_PASS}
+region_name = RegionOne
+endpoint_type = internalURL
+
+[service_catalog]
+auth_url = http://keystone:5000
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = ironic
+password = ${IRONIC_PASS}
+region_name = RegionOne
+
+[conductor]
+automated_clean = false
+
+[deploy]
+http_url = http://ironic-api:6385
+
+[oslo_concurrency]
+lock_path = /var/lib/ironic
+
+[oslo_messaging_notifications]
+driver = noop

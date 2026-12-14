@@ -1,0 +1,42 @@
+[DEFAULT]
+transport_url = rabbit://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq:5672/
+log_dir = /var/log/trove
+state_path = /var/lib/trove
+bind_host = 0.0.0.0
+bind_port = 8779
+api_paste_config = /usr/share/trove-common/api-paste.ini
+trove_volume_support = false
+
+[database]
+connection = mysql+pymysql://trove:${TROVE_DBPASS}@db/trove
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = trove
+password = ${TROVE_PASS}
+
+[service_credentials]
+auth_url = http://keystone:5000/v3
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = trove
+password = ${TROVE_PASS}
+interface = internal
+region_name = RegionOne
+endpoint_type = internalURL
+
+[network]
+[guest_agent]
+[mysql]
+[postgresql]
+
+[oslo_messaging_notifications]
+driver = noop

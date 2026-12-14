@@ -1,0 +1,31 @@
+[DEFAULT]
+log_dir = /var/log/zaqar
+auth_strategy = keystone
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = zaqar
+password = ${ZAQAR_PASS}
+
+[drivers]
+message_store = redis
+management_store = redis
+
+[drivers:transport:wsgi]
+bind = 0.0.0.0
+port = 8888
+
+[drivers:message_store:redis]
+uri = redis://redis:6379
+
+[drivers:management_store:redis]
+uri = redis://redis:6379
+
+[oslo_messaging_notifications]
+driver = noop

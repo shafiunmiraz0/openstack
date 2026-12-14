@@ -1,0 +1,28 @@
+[DEFAULT]
+bind-host = 0.0.0.0
+bind-port = 9090
+log_dir = /var/log/freezer
+
+[paste_deploy]
+config_file = /usr/share/freezer-api/freezer-paste.ini
+
+[database]
+connection = mysql+pymysql://freezer:${FREEZER_DBPASS}@db/freezer
+
+[storage]
+backend = sqlalchemy
+driver = sqlalchemy
+
+[keystone_authtoken]
+www_authenticate_uri = http://keystone:5000
+auth_url = http://keystone:5000
+memcached_servers = memcached:11211
+auth_type = password
+project_domain_name = Default
+user_domain_name = Default
+project_name = service
+username = freezer
+password = ${FREEZER_PASS}
+
+[oslo_messaging_notifications]
+driver = noop

@@ -63,6 +63,16 @@ services:
       CINDER_DBPASS: ${CINDER_DBPASS}
       HEAT_DBPASS: ${HEAT_DBPASS}
       BARBICAN_DBPASS: ${BARBICAN_DBPASS}
+      AODH_DBPASS: ${AODH_DBPASS}
+      DESIGNATE_DBPASS: ${DESIGNATE_DBPASS}
+      FREEZER_DBPASS: ${FREEZER_DBPASS}
+      IRONIC_DBPASS: ${IRONIC_DBPASS}
+      MAGNUM_DBPASS: ${MAGNUM_DBPASS}
+      MANILA_DBPASS: ${MANILA_DBPASS}
+      MASAKARI_DBPASS: ${MASAKARI_DBPASS}
+      MISTRAL_DBPASS: ${MISTRAL_DBPASS}
+      OCTAVIA_DBPASS: ${OCTAVIA_DBPASS}
+      TROVE_DBPASS: ${TROVE_DBPASS}
     volumes:
       - db-data:/var/lib/mysql
       - ./db/init.sh:/docker-entrypoint-initdb.d/01-openstack.sh:ro
@@ -74,6 +84,42 @@ services:
       timeout: 5s
       retries: 30
     restart: unless-stopped
+
+  # Idempotent schema/user creation that also works on a pre-existing volume.
+  # The MariaDB first-boot hook (db/init.sh) only runs once; this one-shot
+  # service runs on every `docker compose up` and is safe to repeat.
+  db-init-extras:
+    image: mariadb:11
+    hostname: db-init-extras
+    command: ["bash", "/docker-entrypoint-initdb.d/ensure-schemas.sh"]
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      KEYSTONE_DBPASS: ${KEYSTONE_DBPASS}
+      GLANCE_DBPASS: ${GLANCE_DBPASS}
+      PLACEMENT_DBPASS: ${PLACEMENT_DBPASS}
+      NOVA_DBPASS: ${NOVA_DBPASS}
+      NEUTRON_DBPASS: ${NEUTRON_DBPASS}
+      CINDER_DBPASS: ${CINDER_DBPASS}
+      HEAT_DBPASS: ${HEAT_DBPASS}
+      BARBICAN_DBPASS: ${BARBICAN_DBPASS}
+      AODH_DBPASS: ${AODH_DBPASS}
+      DESIGNATE_DBPASS: ${DESIGNATE_DBPASS}
+      FREEZER_DBPASS: ${FREEZER_DBPASS}
+      IRONIC_DBPASS: ${IRONIC_DBPASS}
+      MAGNUM_DBPASS: ${MAGNUM_DBPASS}
+      MANILA_DBPASS: ${MANILA_DBPASS}
+      MASAKARI_DBPASS: ${MASAKARI_DBPASS}
+      MISTRAL_DBPASS: ${MISTRAL_DBPASS}
+      OCTAVIA_DBPASS: ${OCTAVIA_DBPASS}
+      TROVE_DBPASS: ${TROVE_DBPASS}
+    volumes:
+      - ./db/ensure-schemas.sh:/docker-entrypoint-initdb.d/ensure-schemas.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - openstack
+    restart: "no"
 
   rabbitmq:
     image: rabbitmq:3.13-management
@@ -98,6 +144,21 @@ services:
     command: ["-m", "256", "-l", "0.0.0.0"]
     networks:
       - openstack
+    restart: unless-stopped
+
+  # Zaqar's message/management store. Internal-only, no password: the lab
+  # network is a private Docker bridge.
+  redis:
+    image: redis:7-alpine
+    hostname: redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - openstack
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
     restart: unless-stopped
 
   # -------------------------------------------------------------------------
@@ -131,6 +192,8 @@ services:
         condition: service_healthy
       db:
         condition: service_healthy
+      db-init-extras:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
       memcached:
@@ -566,6 +629,287 @@ services:
     command: ["/opt/lab/start-barbican.sh", "barbican-worker"]
 
   # -------------------------------------------------------------------------
+  # Telemetry / alarming (Aodh)
+  # -------------------------------------------------------------------------
+  aodh-api:
+    <<: [*common, *ready]
+    hostname: aodh-api
+    command: ["/opt/lab/start-wsgi.sh", "aodh", "8042", "/opt/lab/wsgi-aodh.py"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8042"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  aodh-evaluator:
+    <<: [*common, *ready]
+    hostname: aodh-evaluator
+    command: ["/opt/lab/start-service.sh", "aodh-evaluator", "--config-file", "/etc/aodh/aodh.conf"]
+
+  aodh-notifier:
+    <<: [*common, *ready]
+    hostname: aodh-notifier
+    command: ["/opt/lab/start-service.sh", "aodh-notifier", "--config-file", "/etc/aodh/aodh.conf"]
+
+  aodh-listener:
+    <<: [*common, *ready]
+    hostname: aodh-listener
+    command: ["/opt/lab/start-service.sh", "aodh-listener", "--config-file", "/etc/aodh/aodh.conf"]
+
+  # -------------------------------------------------------------------------
+  # DNS as a service (Designate + BIND9 backend)
+  # -------------------------------------------------------------------------
+  designate-bind:
+    <<: [*common, *ready]
+    hostname: designate-bind
+    command: ["/opt/lab/start-bind.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "dig @127.0.0.1 version.bind chaos txt +short >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  designate-api:
+    <<: [*common, *ready]
+    hostname: designate-api
+    command: ["/opt/lab/start-service.sh", "designate-api", "--config-file", "/etc/designate/designate.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9001"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  designate-central:
+    <<: [*common, *ready]
+    hostname: designate-central
+    command: ["/opt/lab/start-service.sh", "designate-central", "--config-file", "/etc/designate/designate.conf"]
+
+  designate-producer:
+    <<: [*common, *ready]
+    hostname: designate-producer
+    command: ["/opt/lab/start-service.sh", "designate-producer", "--config-file", "/etc/designate/designate.conf"]
+
+  designate-worker:
+    <<: [*common, *ready]
+    hostname: designate-worker
+    command: ["/opt/lab/start-service.sh", "designate-worker", "--config-file", "/etc/designate/designate.conf"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      designate-bind:
+        condition: service_healthy
+      designate-mdns:
+        condition: service_started
+
+  designate-sink:
+    <<: [*common, *ready]
+    hostname: designate-sink
+    command: ["/opt/lab/start-service.sh", "designate-sink", "--config-file", "/etc/designate/designate.conf"]
+
+  designate-mdns:
+    <<: [*common, *ready]
+    hostname: designate-mdns
+    command: ["/opt/lab/start-service.sh", "designate-mdns", "--config-file", "/etc/designate/designate.conf"]
+
+  # -------------------------------------------------------------------------
+  # Backup / restore (Freezer)
+  # -------------------------------------------------------------------------
+  freezer-api:
+    <<: [*common, *ready]
+    hostname: freezer-api
+    command: ["/opt/lab/start-wsgi.sh", "freezer", "9090", "/opt/lab/wsgi-freezer.py"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9090"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  freezer-scheduler:
+    <<: [*common, *ready]
+    hostname: freezer-scheduler
+    command:
+      - /opt/lab/start-service.sh
+      - freezer-scheduler
+      - --config-file
+      - /etc/freezer/freezer-scheduler.conf
+      - --no-daemon
+      - start
+
+  # -------------------------------------------------------------------------
+  # Bare metal (Ironic, fake driver)
+  # -------------------------------------------------------------------------
+  ironic-api:
+    <<: [*common, *ready]
+    hostname: ironic-api
+    command: ["/opt/lab/start-service.sh", "ironic-api", "--config-file", "/etc/ironic/ironic.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 6385"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  ironic-conductor:
+    <<: [*common, *ready]
+    hostname: ironic-conductor
+    command: ["/opt/lab/start-service.sh", "ironic-conductor", "--config-file", "/etc/ironic/ironic.conf"]
+
+  # -------------------------------------------------------------------------
+  # Container infrastructure (Magnum)
+  # -------------------------------------------------------------------------
+  magnum-api:
+    <<: [*common, *ready]
+    hostname: magnum-api
+    command: ["/opt/lab/start-service.sh", "magnum-api", "--config-file", "/etc/magnum/magnum.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9511"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  magnum-conductor:
+    <<: [*common, *ready]
+    hostname: magnum-conductor
+    command: ["/opt/lab/start-service.sh", "magnum-conductor", "--config-file", "/etc/magnum/magnum.conf"]
+
+  # -------------------------------------------------------------------------
+  # Shared file systems (Manila, dummy backend)
+  # -------------------------------------------------------------------------
+  manila-api:
+    <<: [*common, *ready]
+    hostname: manila-api
+    command: ["/opt/lab/start-service.sh", "manila-api", "--config-file", "/etc/manila/manila.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8786"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  manila-scheduler:
+    <<: [*common, *ready]
+    hostname: manila-scheduler
+    command: ["/opt/lab/start-service.sh", "manila-scheduler", "--config-file", "/etc/manila/manila.conf"]
+
+  manila-share:
+    <<: [*common, *ready]
+    hostname: manila-share
+    command: ["/opt/lab/start-service.sh", "manila-share", "--config-file", "/etc/manila/manila.conf"]
+
+  # -------------------------------------------------------------------------
+  # Instance high availability (Masakari)
+  # -------------------------------------------------------------------------
+  masakari-api:
+    <<: [*common, *ready]
+    hostname: masakari-api
+    command: ["/opt/lab/start-service.sh", "masakari-api", "--config-file", "/etc/masakari/masakari.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 15868"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  masakari-engine:
+    <<: [*common, *ready]
+    hostname: masakari-engine
+    command: ["/opt/lab/start-service.sh", "masakari-engine", "--config-file", "/etc/masakari/masakari.conf"]
+
+  # -------------------------------------------------------------------------
+  # Workflow (Mistral)
+  # -------------------------------------------------------------------------
+  mistral-api:
+    <<: [*common, *ready]
+    hostname: mistral-api
+    command: ["/opt/lab/start-wsgi.sh", "mistral", "8989", "/opt/lab/wsgi-mistral.py"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8989"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  mistral-engine:
+    <<: [*common, *ready]
+    hostname: mistral-engine
+    command: ["/opt/lab/start-service.sh", "mistral-server", "--config-file", "/etc/mistral/mistral.conf", "--server", "engine"]
+
+  mistral-executor:
+    <<: [*common, *ready]
+    hostname: mistral-executor
+    command: ["/opt/lab/start-service.sh", "mistral-server", "--config-file", "/etc/mistral/mistral.conf", "--server", "executor"]
+
+  mistral-event-engine:
+    <<: [*common, *ready]
+    hostname: mistral-event-engine
+    command: ["/opt/lab/start-service.sh", "mistral-server", "--config-file", "/etc/mistral/mistral.conf", "--server", "event-engine"]
+
+  # -------------------------------------------------------------------------
+  # Load balancing (Octavia, noop drivers)
+  # -------------------------------------------------------------------------
+  octavia-api:
+    <<: [*common, *ready]
+    hostname: octavia-api
+    command: ["/opt/lab/start-service.sh", "octavia-api", "--config-file", "/etc/octavia/octavia.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9876"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  octavia-worker:
+    <<: [*common, *ready]
+    hostname: octavia-worker
+    command: ["/opt/lab/start-service.sh", "octavia-worker", "--config-file", "/etc/octavia/octavia.conf"]
+
+  octavia-health-manager:
+    <<: [*common, *ready]
+    hostname: octavia-health-manager
+    command: ["/opt/lab/start-service.sh", "octavia-health-manager", "--config-file", "/etc/octavia/octavia.conf"]
+
+  octavia-housekeeping:
+    <<: [*common, *ready]
+    hostname: octavia-housekeeping
+    command: ["/opt/lab/start-service.sh", "octavia-housekeeping", "--config-file", "/etc/octavia/octavia.conf"]
+
+  # -------------------------------------------------------------------------
+  # Database as a service (Trove)
+  # -------------------------------------------------------------------------
+  trove-api:
+    <<: [*common, *ready]
+    hostname: trove-api
+    command: ["/opt/lab/start-service.sh", "trove-api", "--config-file", "/etc/trove/trove.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8779"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  trove-conductor:
+    <<: [*common, *ready]
+    hostname: trove-conductor
+    command: ["/opt/lab/start-service.sh", "trove-conductor", "--config-file", "/etc/trove/trove.conf"]
+
+  trove-taskmanager:
+    <<: [*common, *ready]
+    hostname: trove-taskmanager
+    command: ["/opt/lab/start-service.sh", "trove-taskmanager", "--config-file", "/etc/trove/trove.conf"]
+
+  # -------------------------------------------------------------------------
+  # Messaging (Zaqar, Redis backend)
+  # -------------------------------------------------------------------------
+  zaqar:
+    <<: [*common, *ready]
+    hostname: zaqar
+    command: ["/opt/lab/start-service.sh", "zaqar-server", "--config-file", "/etc/zaqar/zaqar.conf"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8888"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # -------------------------------------------------------------------------
   # Dashboard + edge proxy
   # -------------------------------------------------------------------------
   horizon:
@@ -609,6 +953,28 @@ services:
       barbican-api:
         condition: service_started
       swift-proxy:
+        condition: service_started
+      aodh-api:
+        condition: service_started
+      designate-api:
+        condition: service_started
+      freezer-api:
+        condition: service_started
+      ironic-api:
+        condition: service_started
+      magnum-api:
+        condition: service_started
+      manila-api:
+        condition: service_started
+      masakari-api:
+        condition: service_started
+      mistral-api:
+        condition: service_started
+      octavia-api:
+        condition: service_started
+      trove-api:
+        condition: service_started
+      zaqar:
         condition: service_started
     networks:
       - openstack

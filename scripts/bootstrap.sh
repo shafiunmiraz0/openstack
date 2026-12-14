@@ -43,6 +43,23 @@ run cinder-manage db sync
 run heat-manage db_sync
 run barbican-manage db upgrade
 
+echo "== extended-service database schemas"
+run aodh-dbsync --config-file /etc/aodh/aodh.conf
+run designate-manage --config-file /etc/designate/designate.conf database sync
+run freezer-manage --config-file /etc/freezer/freezer-api.conf db sync
+run ironic-dbsync --config-file /etc/ironic/ironic.conf
+run magnum-db-manage --config-file /etc/magnum/magnum.conf upgrade
+run manila-manage --config-file /etc/manila/manila.conf db sync
+run masakari-manage --config-file /etc/masakari/masakari.conf db sync
+run mistral-db-manage --config-file /etc/mistral/mistral.conf upgrade head
+run octavia-db-manage --config-file /etc/octavia/octavia.conf upgrade head
+run trove-manage --config-file /etc/trove/trove.conf db_sync
+
+# Designate's default BIND9 pool. The file is rendered by render-configs.sh.
+run designate-manage --config-file /etc/designate/designate.conf \
+    pool update --file /etc/designate/pools.yaml
+
+
 echo "== keystone domains / projects / roles"
 openstack domain create heat >/dev/null 2>&1 || true
 openstack project create --domain default --description "Service Project" service >/dev/null 2>&1 || true
@@ -70,6 +87,24 @@ ensure_user cinder    "${CINDER_PASS}"
 ensure_user swift     "${SWIFT_PASS}"
 ensure_user heat      "${HEAT_PASS}"
 ensure_user barbican  "${BARBICAN_PASS}"
+ensure_user aodh      "${AODH_PASS}"
+ensure_user designate "${DESIGNATE_PASS}"
+ensure_user freezer   "${FREEZER_PASS}"
+ensure_user ironic    "${IRONIC_PASS}"
+ensure_user magnum    "${MAGNUM_PASS}"
+ensure_user manila    "${MANILA_PASS}"
+ensure_user masakari  "${MASAKARI_PASS}"
+ensure_user mistral   "${MISTRAL_PASS}"
+ensure_user octavia   "${OCTAVIA_PASS}"
+ensure_user trove     "${TROVE_PASS}"
+ensure_user zaqar     "${ZAQAR_PASS}"
+
+# Magnum creates a trustee domain and domain admin for cluster trusts.
+openstack domain create magnum >/dev/null 2>&1 || true
+openstack user create --domain magnum --password "${MAGNUM_DOMAIN_PASS}" \
+    magnum_domain_admin >/dev/null 2>&1 || true
+openstack role add --domain magnum --user-domain magnum \
+    --user magnum_domain_admin admin >/dev/null 2>&1 || true
 
 # Heat's stack user domain + domain admin.
 openstack user create --domain heat --password "${HEAT_DOMAIN_PASS}" heat_domain_admin >/dev/null 2>&1 || true
@@ -137,6 +172,29 @@ ensure_service barbican  key-manager    "OpenStack Key Manager" \
 ensure_service swift     object-store   "OpenStack Object Storage" \
     "http://localhost:8080/object-store/v1/AUTH_%(tenant_id)s" \
     "http://swift-proxy:8080/v1/AUTH_%(tenant_id)s"
+ensure_service aodh      alarming       "OpenStack Alarming" \
+    http://localhost:8080/alarming     http://aodh-api:8042
+ensure_service designate dns            "OpenStack DNS" \
+    http://localhost:8080/dns          http://designate-api:9001
+ensure_service freezer   backup         "OpenStack Backup/Restore" \
+    http://localhost:8080/backup       http://freezer-api:9090
+ensure_service ironic    baremetal      "OpenStack Bare Metal" \
+    http://localhost:8080/baremetal    http://ironic-api:6385
+ensure_service magnum    container-infra "OpenStack Container Infrastructure" \
+    http://localhost:8080/container-infra http://magnum-api:9511
+ensure_service manila    sharev2        "OpenStack Shared File Systems" \
+    http://localhost:8080/share/v2     http://manila-api:8786/v2
+ensure_service masakari  instance-ha    "OpenStack Instance HA" \
+    http://localhost:8080/instance-ha  http://masakari-api:15868
+ensure_service mistral   workflowv2     "OpenStack Workflow" \
+    http://localhost:8080/workflow/v2  http://mistral-api:8989/v2
+ensure_service octavia   load-balancer  "OpenStack Load Balancing" \
+    http://localhost:8080/load-balancer http://octavia-api:9876
+ensure_service trove     database       "OpenStack Database" \
+    "http://localhost:8080/database/v1.0/%(tenant_id)s" \
+    "http://trove-api:8779/v1.0/%(tenant_id)s"
+ensure_service zaqar     messaging      "OpenStack Messaging" \
+    http://localhost:8080/messaging    http://zaqar:8888
 
 # Flavors are created by the separate one-shot `flavors` service. They need
 # the Nova API, which cannot start until this bootstrap container has finished.

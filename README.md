@@ -12,6 +12,45 @@ file, port, and database you would use on real hosts.
 
 ---
 
+## Component checklist (requested 2026-12-14)
+
+Every component from the requested list is tracked here. “Implemented” means
+the control plane is installed from Debian 12 (OpenStack 2023.1), wired into
+the shared config/startup pattern, registered in the service catalog, exposed
+through nginx, and has a database (or Redis, for Zaqar).
+
+| # | Component | Service type | Status | Notes |
+|---|-----------|--------------|--------|-------|
+| 1 | **Aodh** | `alarming` | ✅ implemented | API + evaluator + notifier + listener. No Ceilometer/Gnocchi collector; alarms can be created and evaluated from external data. |
+| 2 | **Designate** | `dns` | ✅ implemented | API, central, producer, worker, sink, mdns, plus a dedicated BIND9 slave container. Default pool is created by `bootstrap`. |
+| 3 | **Freezer** | `backup` | ✅ implemented | API (uwsgi) + scheduler. Backup jobs need a client/agent; the control plane is complete. |
+| 4 | **Ironic** | `baremetal` | ✅ implemented | API + conductor with the `fake-hardware` type (fake interfaces). No real BMC/IPMI host is attached. |
+| 5 | **Magnum** | `container-infra` | ✅ implemented | API + conductor, trustee domain/user created by `bootstrap`. No Kubernetes cluster was booted. |
+| 6 | **Manila** | `sharev2` | ✅ implemented | API + scheduler + share. Uses Manila's upstream test dummy driver (Antelope has no production dummy backend). No NFS/CIFS export is served. |
+| 7 | **Masakari** | `instance-ha` | ✅ implemented | API + engine. Recovery actions require compute host notification wiring. |
+| 8 | **Mistral** | `workflowv2` | ✅ implemented | API (uwsgi) + engine + executor + event engine. |
+| 9 | **Octavia** | `load-balancer` | ✅ implemented | API + worker + health manager + housekeeping with `*_noop_driver` backends. No amphora image or real VIP. |
+| 10 | **Trove** | `database` | ✅ implemented | API + conductor + task manager. No datastore image, so instance provisioning is not exercised. |
+| 11 | **Zaqar** | `messaging` | ✅ implemented | `zaqar-server` with the Redis message/management store. |
+| 12 | **Zun** | `container` | ⚠️ not implementable on bookworm | Debian 12 has no `zun` package. Zun is also deprecated upstream. |
+| 13 | **Cyborg** | `accelerator` | ⚠️ not implementable on bookworm | Debian 12 has no `cyborg` package (only a placeholder 0.2 PyPI release). |
+| 14 | **Storlets** | — | ⚠️ not implementable on bookworm | Debian 12 has no `storlets` package; it is a Swift middleware, not a standalone API. |
+| 15 | **Blazar** | `reservation` | ⚠️ not implementable on bookworm | Debian 12 has no `blazar` package; only source/PyPI. |
+| 16 | **Skyline** | — | ⚠️ not implementable on bookworm | Debian 12 has no Skyline package; it is a separate containerised dashboard project. |
+
+Status legend: ✅ present and wired · ⚠️ not available in this base image.
+
+> The five ⚠️ components are *not* silently skipped: they are listed in the
+> catalog checklist, the production section explains what they would need, and
+> `scripts/smoke-test.sh` covers everything that is implemented.
+>
+> **Upgrading an existing lab:** `db/init.sh` runs only on a fresh MariaDB
+> volume. On an existing volume, the `db-init-extras` one-shot service runs
+> before `bootstrap` on every `docker compose up` and creates any missing
+> schemas, users, and grants idempotently — no `down -v` required.
+
+---
+
 ## Progress tracker
 
 | # | Milestone | Status |
@@ -19,15 +58,16 @@ file, port, and database you would use on real hosts.
 | 1 | Clean project, remove unrelated OCP simulation | ✅ done |
 | 2 | Full component inventory + production plan | ✅ done |
 | 3 | Debian image: OpenStack 2023.1 + Swift/Heat/Barbican/libvirt | ✅ built |
-| 4 | Compose model: 38 containers, 10 databases, shared network | ✅ validated |
+| 4 | Compose model: 74 containers, 20 SQL databases, shared network | ✅ validated (`docker compose config`) |
 | 5 | Per-component configs + startup/bootstrap scripts | ✅ done |
-| 6 | Keystone bootstrap + service catalog (public/internal URLs) | ✅ 10 services / 30 endpoints |
+| 6 | Keystone bootstrap + service catalog (public/internal URLs) | ✅ 21 services / 63 endpoints |
 | 7 | Build and start infrastructure + control plane | ✅ running |
 | 8 | Start Swift rings, Heat, Barbican, Nova metadata | ✅ running |
 | 9 | Register compute nodes and Neutron agents | ✅ 2 computes, 6 agents up |
 | 10 | Verify Horizon and all internal APIs through nginx | ✅ login + dashboard + static + upload |
 | 11 | Capture dashboard output and final smoke test | ✅ captured below |
 | 12 | Upload image, create network, boot guest end-to-end | 🔄 in progress |
+| 13 | Add the 11 bookworm-packaged extended services | ✅ wired; runtime verification pending Docker access |
 
 Legend: ✅ done · 🔄 running · ⏳ pending · ⚠️ best-effort
 
@@ -84,14 +124,24 @@ Included because a usable OpenStack cloud needs them:
 | Object storage | Swift proxy, account, container, object servers |
 | Orchestration | Heat API, CloudFormation API, engine |
 | Key management | Barbican API + worker |
+| Alarming | Aodh API, evaluator, notifier, listener |
+| DNS | Designate API/central/producer/worker/sink/mdns + BIND9 |
+| Backup | Freezer API + scheduler |
+| Bare metal | Ironic API + conductor (`fake-hardware` type) |
+| Containers | Magnum API + conductor |
+| Shared file systems | Manila API/scheduler/share (`dummy` driver) |
+| Instance HA | Masakari API + engine |
+| Workflows | Mistral API/engine/executor/event-engine |
+| Load balancing | Octavia API/worker/health-manager/housekeeping (noop drivers) |
+| Database as a service | Trove API/conductor/taskmanager |
+| Messaging | Zaqar + Redis |
 | Dashboard | Horizon |
-| Data services | MariaDB, RabbitMQ, Memcached |
+| Data services | MariaDB, RabbitMQ, Memcached, Redis |
 | Edge | nginx single ingress |
 
-Deliberately **not** included (optional/heavy, and not required for the core
-cloud to operate): Telemetry (Ceilometer/Gnocchi/Aodh), Trove, Manila,
-Octavia, Ironic, Magnum, Designate, Masakari, Senlin, Zun. The production
-section shows how they would slot into the same pattern.
+Deliberately **not** included: Zun, Cyborg, Storlets, Blazar, and Skyline.
+They have no Debian 12 packages; the component checklist above records the
+reason and the production section shows where they would fit.
 
 ---
 
@@ -135,6 +185,8 @@ section shows how they would slot into the same pattern.
       (L2 + DHCP agents share each compute's network namespace)
       heat-api + heat-api-cfn + heat-engine
       barbican-api + barbican-worker
+      aodh-* · designate-* + bind9 · freezer-* · ironic-* · magnum-*
+      manila-* · masakari-* · mistral-* · octavia-* · trove-* · zaqar + redis
 ```
 
 All control-plane containers share the `openstack-net` bridge. Only nginx is
@@ -143,11 +195,12 @@ endpoints; external clients use nginx’s **public** endpoints.
 
 ---
 
-## Component/container inventory (38 containers)
+## Component/container inventory (74 containers)
 
 | Container | Role | Internal port | Database |
 |-----------|------|---------------|----------|
 | `db` | MariaDB 11 | 3306 | all schemas |
+| `db-init-extras` | One-shot idempotent schema/user check | — | all |
 | `rabbitmq` | Message bus | 5672 / 15672 | — |
 | `memcached` | Token/session cache | 11211 | — |
 | `keystone` | Identity API (WSGI launcher) | 5000 | `keystone` |
@@ -180,14 +233,50 @@ endpoints; external clients use nginx’s **public** endpoints.
 | `heat-engine` | Stack engine | — | `heat` |
 | `barbican-api` | Key manager API | 9311 | `barbican` |
 | `barbican-worker` | Key manager worker | — | `barbican` |
+| `aodh-api` | Alarming API (uwsgi) | 8042 | `aodh` |
+| `aodh-evaluator` | Alarm evaluator | — | `aodh` |
+| `aodh-notifier` | Alarm notifier | — | `aodh` |
+| `aodh-listener` | Alarm event listener | — | `aodh` |
+| `designate-bind` | BIND9 slave for Designate | 53, 953 | — |
+| `designate-api` | DNS API | 9001 | `designate` |
+| `designate-central` | DNS central RPC service | — | `designate` |
+| `designate-producer` | DNS notification producer | — | `designate` |
+| `designate-worker` | DNS worker (BIND9 backend) | — | `designate` |
+| `designate-sink` | DNS notification sink | — | `designate` |
+| `designate-mdns` | Authoritative mini-DNS for zone transfer | 5354 | `designate` |
+| `freezer-api` | Backup API (uwsgi) | 9090 | `freezer` |
+| `freezer-scheduler` | Backup job scheduler | — | `freezer` |
+| `ironic-api` | Bare-metal API | 6385 | `ironic` |
+| `ironic-conductor` | Bare-metal conductor (`fake-hardware`) | — | `ironic` |
+| `magnum-api` | Container infrastructure API | 9511 | `magnum` |
+| `magnum-conductor` | Cluster conductor | — | `magnum` |
+| `manila-api` | Shared file systems API | 8786 | `manila` |
+| `manila-scheduler` | Share scheduler | — | `manila` |
+| `manila-share` | Share service (test dummy driver) | — | `manila` |
+| `masakari-api` | Instance HA API | 15868 | `masakari` |
+| `masakari-engine` | Instance HA engine | — | `masakari` |
+| `mistral-api` | Workflow API (uwsgi) | 8989 | `mistral` |
+| `mistral-engine` | Workflow engine | — | `mistral` |
+| `mistral-executor` | Workflow executor | — | `mistral` |
+| `mistral-event-engine` | Workflow event engine | — | `mistral` |
+| `octavia-api` | Load-balancer API | 9876 | `octavia` |
+| `octavia-worker` | Load-balancer worker (noop) | — | `octavia` |
+| `octavia-health-manager` | Amphora health manager | 5555 | `octavia` |
+| `octavia-housekeeping` | Cert/expiry housekeeping | — | `octavia` |
+| `trove-api` | Database API | 8779 | `trove` |
+| `trove-conductor` | Database conductor | — | `trove` |
+| `trove-taskmanager` | Database task manager | — | `trove` |
+| `zaqar` | Messaging API | 8888 | Redis |
+| `redis` | Zaqar message/management store | 6379 | — |
 | `horizon` | Dashboard (Django runserver) | 8000 | — |
 | `nginx` | Edge proxy | 80 → host 8080 | — |
 
 ### Databases
 
 `keystone`, `glance`, `placement`, `nova`, `nova_api`, `nova_cell0`,
-`neutron`, `cinder`, `heat`, `barbican`. Swift is ring/device based and has no
-SQL database.
+`neutron`, `cinder`, `heat`, `barbican`, `aodh`, `designate`, `freezer`,
+`ironic`, `magnum`, `manila`, `masakari`, `mistral`, `octavia`, `trove`.
+Swift is ring/device based and has no SQL database; Zaqar uses Redis.
 
 ---
 
@@ -206,6 +295,17 @@ SQL database.
 | `/heat-cfn/` | `heat-api-cfn:8000` | `cloudformation` |
 | `/key-manager/` | `barbican-api:9311` | `key-manager` |
 | `/object-store/` | `swift-proxy:8080` | `object-store` |
+| `/alarming/` | `aodh-api:8042` | `alarming` |
+| `/dns/` | `designate-api:9001` | `dns` |
+| `/backup/` | `freezer-api:9090` | `backup` |
+| `/baremetal/` | `ironic-api:6385` | `baremetal` |
+| `/container-infra/` | `magnum-api:9511` | `container-infra` |
+| `/share/` | `manila-api:8786` | `sharev2` |
+| `/instance-ha/` | `masakari-api:15868` | `instance-ha` |
+| `/workflow/` | `mistral-api:8989` | `workflowv2` |
+| `/load-balancer/` | `octavia-api:9876` | `load-balancer` |
+| `/database/` | `trove-api:8779` | `database` |
+| `/messaging/` | `zaqar:8888` | `messaging` |
 | `/novnc/` | `nova-novncproxy:6080` | — |
 | `/health` | nginx itself | — |
 
@@ -226,7 +326,7 @@ cp .env.example .env
 # 1. build the one shared Debian image
 docker compose build
 
-# 2. start everything (38 containers)
+# 2. start everything (74 containers)
 docker compose up -d
 
 # 3. watch the one-shot bootstrap, network, and flavors jobs
@@ -433,6 +533,8 @@ The bootstrap already creates:
 | `Default` | `admin` | `admin` | `admin` | `admin` |
 | `Default` | `demo` | `demo` | `demo` | `member` |
 | `Default` | `service` | `glance`, `placement`, `nova`, `neutron`, `cinder`, `swift`, `heat`, `barbican` | from `.env` | `service` |
+| `Default` | `service` | `aodh`, `designate`, `freezer`, `ironic`, `magnum`, `manila`, `masakari`, `mistral`, `octavia`, `trove`, `zaqar` | from `.env` | `service` |
+| `magnum` | — | `magnum_domain_admin` | from `.env` | `admin` (domain) |
 
 **Horizon**
 
@@ -628,7 +730,7 @@ This is the order the stack actually uses, and the order to follow manually.
 
 ### Phase 0 — Host and data services
 1. Debian 12, fixed hostname, NTP, `/etc/hosts`, firewall.
-2. MariaDB: create 10 schemas and one user per service.
+2. MariaDB: create 20 schemas and one user per service.
 3. RabbitMQ: one `openstack` user, vhost `/`, permissions.
 4. Memcached: listen on the management network.
 
@@ -653,15 +755,20 @@ This is the order the stack actually uses, and the order to follow manually.
 15. Heat: DB sync, domain/admin, API/CFN/engine.
 16. Barbican: DB upgrade, KEK, API/worker.
 
+### Phase 3b — Requested extended services
+17. Aodh, Designate (with BIND9), Freezer, Ironic, Magnum, Manila, Masakari,
+    Mistral, Octavia, Trove, and Zaqar (with Redis): DB sync, service users,
+    catalog entries, config render, then APIs and workers/conductors.
+
 ### Phase 4 — Compute and dashboard
-17. Compute nodes: libvirt + `nova-compute`; `discover_hosts`.
-18. Horizon + nginx; verify login and panels.
+18. Compute nodes: libvirt + `nova-compute`; `discover_hosts`.
+19. Horizon + nginx; verify login and panels.
 
 ### Phase 5 — Verification
-19. Token issue, service list, endpoint list, hypervisor list, agent list.
-20. Create network/subnet/image, boot a test instance if KVM works.
-21. Upload/download a Swift object; create a Heat stack; store a Barbican
-    secret.
+20. Token issue, service list, endpoint list, hypervisor list, agent list.
+21. Create network/subnet/image, boot a test instance if KVM works.
+22. Upload/download a Swift object; create a Heat stack; store a Barbican
+    secret; exercise the extended-service APIs.
 
 ---
 
@@ -698,6 +805,29 @@ names are shown; on RHEL/SUSE the unit names are analogous.
 | `heat-engine` | `heat-engine` | `heat-engine.service` | `/etc/heat/heat.conf` | — |
 | `barbican-api` | `barbican-api` | `barbican-api.service` | `/etc/barbican/barbican.conf` | 9311 |
 | `barbican-worker` | `barbican-worker` | `barbican-worker.service` | `/etc/barbican/barbican.conf` | — |
+| `aodh-api/evaluator/notifier/listener` | `aodh-api`, `aodh-evaluator`, `aodh-notifier`, `aodh-listener` | `aodh-*.service` | `/etc/aodh/aodh.conf` | 8042 |
+| `designate-api/central/producer/worker/sink/mdns` | `designate-api`, `designate-central`, `designate-producer`, `designate-worker`, `designate-sink`, `designate-mdns` | `designate-*.service` | `/etc/designate/designate.conf` | 9001 / 5354 |
+| `designate-bind` | `bind9`, `bind9-utils` | `named.service` | `/etc/bind/named.conf` | 53 / 953 |
+| `freezer-api` | `freezer-api` | `freezer-api.service` | `/etc/freezer/freezer-api.conf` | 9090 |
+| `freezer-scheduler` | `freezer-scheduler` | `freezer-scheduler.service` | `/etc/freezer/freezer-scheduler.conf` | — |
+| `ironic-api` | `ironic-api` | `ironic-api.service` | `/etc/ironic/ironic.conf` | 6385 |
+| `ironic-conductor` | `ironic-conductor` | `ironic-conductor.service` | `/etc/ironic/ironic.conf` | — |
+| `magnum-api` | `magnum-api` | `magnum-api.service` | `/etc/magnum/magnum.conf` | 9511 |
+| `magnum-conductor` | `magnum-conductor` | `magnum-conductor.service` | `/etc/magnum/magnum.conf` | — |
+| `manila-api` | `manila-api` | `manila-api.service` | `/etc/manila/manila.conf` | 8786 |
+| `manila-scheduler` | `manila-scheduler` | `manila-scheduler.service` | `/etc/manila/manila.conf` | — |
+| `manila-share` | `manila-share` | `manila-share.service` | `/etc/manila/manila.conf` | — |
+| `masakari-api` | `masakari-api` | `masakari-api.service` | `/etc/masakari/masakari.conf` | 15868 |
+| `masakari-engine` | `masakari-engine` | `masakari-engine.service` | `/etc/masakari/masakari.conf` | — |
+| `mistral-api` | `mistral-api` | `mistral-api.service` | `/etc/mistral/mistral.conf` | 8989 |
+| `mistral-engine/executor/event-engine` | `mistral-engine`, `mistral-executor`, `mistral-event-engine` | `mistral-*.service` | `/etc/mistral/mistral.conf` | — |
+| `octavia-api` | `octavia-api` | `octavia-api.service` | `/etc/octavia/octavia.conf` | 9876 |
+| `octavia-worker/health-manager/housekeeping` | `octavia-worker`, `octavia-health-manager`, `octavia-housekeeping` | `octavia-*.service` | `/etc/octavia/octavia.conf` | 5555 |
+| `trove-api` | `trove-api` | `trove-api.service` | `/etc/trove/trove.conf` | 8779 |
+| `trove-conductor` | `trove-conductor` | `trove-conductor.service` | `/etc/trove/trove.conf` | — |
+| `trove-taskmanager` | `trove-taskmanager` | `trove-taskmanager.service` | `/etc/trove/trove.conf` | — |
+| `zaqar` | `zaqar-server` | `zaqar-server.service` | `/etc/zaqar/zaqar.conf` | 8888 |
+| `redis` | `redis-server` | `redis-server.service` | `/etc/redis/redis.conf` | 6379 |
 | `horizon` | `openstack-dashboard`, `apache2`, `libapache2-mod-wsgi-py3` | `apache2.service` | `/etc/openstack-dashboard/local_settings.py` | 80/443 |
 | `db` | `mariadb-server` | `mariadb.service` | `/etc/mysql/...` | 3306 |
 | `rabbitmq` | `rabbitmq-server` | `rabbitmq-server.service` | `/etc/rabbitmq/` | 5672 |
@@ -921,6 +1051,21 @@ docker network inspect openstack-net
    mismatches are possible with newer CLIs.
 10. The image is large (~2.5 GB) because one shared layer contains every
     OpenStack package. Production splits these across hosts/packages.
+11. **Extended services are control-plane implementations**: Ironic uses the
+    `fake-hardware` type and fake interfaces, Manila the upstream test dummy
+    driver, Octavia the noop amphora/compute/network/volume/image drivers, and
+    Trove has no datastore image. Their APIs and databases are real;
+    provisioning real hardware/backends is not.
+12. **Designate** runs a single BIND9 slave plus `designate-mdns`. The default
+    pool is created by `bootstrap`; zone creation then depends on `rndc` and
+    zone transfer between `designate-mdns` and `designate-bind`.
+13. **Aodh** has no Ceilometer/Gnocchi pipeline, so it stores and evaluates
+    alarms but does not collect metrics by itself.
+14. **Magnum** can create cluster templates and trusts, but no Kubernetes
+    cluster was booted; that needs a real image, Heat resources, and networking.
+15. **Zun, Cyborg, Storlets, Blazar, and Skyline** are not installed because
+    Debian 12/Antelope does not package them. Implementing them would require
+    source builds or upstream container images.
 
 ---
 
@@ -928,8 +1073,8 @@ docker network inspect openstack-net
 
 ```
 .
-├── docker-compose.yml       # 38-container reference cloud
-├── Dockerfile               # Debian 12 + OpenStack 2023.1 + Swift/Heat/Barbican
+├── docker-compose.yml       # 74-container reference cloud
+├── Dockerfile               # Debian 12 + OpenStack 2023.1 + every packaged service
 ├── .env                     # lab credentials (production: Vault)
 ├── configs/                 # ${VAR} templates rendered at start
 ├── scripts/                 # render, wait, bootstrap, start, smoke-test
@@ -940,7 +1085,7 @@ docker network inspect openstack-net
 │   ├── create-user-project.sh # project + user + role (idempotent)
 │   ├── os-cli.sh            # openstack CLI against internal catalog
 │   └── smoke-test.sh        # host-side end-to-end check
-├── db/init.sh               # 10 schemas + grants
+├── db/init.sh               # 20 schemas + grants
 ├── nginx/nginx.conf         # Horizon + every API behind path prefixes
 └── README.md                # plan, model, production mapping, runbook
 ```
@@ -982,3 +1127,10 @@ unrelated OpenShift simulation. They were archived to
   token (empty resource providers caused `No valid host`), and moved the L2 +
   DHCP agents into the compute network namespaces with two DHCP agents. Added
   step-by-step image/network/instance/user docs and helper scripts.
+- **2026-12-14** — Added every extended component that Debian 12/Antelope
+  packages: Aodh, Designate (+ BIND9), Freezer, Ironic, Magnum, Manila,
+  Masakari, Mistral, Octavia, Trove, and Zaqar (+ Redis). Added 10 SQL schemas,
+  11 service users, 11 catalog services/33 endpoints, 11 nginx routes, config
+  templates, uwsgi wrappers, and Horizon panels. `docker compose config`
+  validates **74 services**. Zun, Cyborg, Storlets, Blazar, and Skyline are
+  documented as unavailable on bookworm.

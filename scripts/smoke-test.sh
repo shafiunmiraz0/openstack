@@ -92,6 +92,27 @@ echo "== key manager"
 os barbican-api openstack secret list -f json 2>&1 | head -n 5 || true
 
 echo
+echo "== extended services (public routes through nginx)"
+for path in alarming dns backup baremetal container-infra share \
+            instance-ha workflow load-balancer database messaging; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$BASE/$path/")
+    echo "/$path/ -> $code"
+done
+
+echo
+echo "== extended services (API reachability via internal catalog)"
+os aodh-api openstack alarm list -f value -c name 2>&1 | head -n 3 || true
+os designate-api openstack zone list -f value -c name 2>&1 | head -n 3 || true
+os ironic-api openstack baremetal node list -f value -c name 2>&1 | head -n 3 || true
+os magnum-api openstack cluster template list -f value -c name 2>&1 | head -n 3 || true
+os manila-api openstack share list -f value -c name 2>&1 | head -n 3 || true
+os masakari-api openstack segment list -f value -c name 2>&1 | head -n 3 || true
+os mistral-api openstack workflow list -f value -c name 2>&1 | head -n 3 || true
+os octavia-api openstack loadbalancer list -f value -c name 2>&1 | head -n 3 || true
+os trove-api openstack database instance list -f value -c name 2>&1 | head -n 3 || true
+os zaqar openstack messaging queue list 2>&1 | head -n 3 || true
+
+echo
 echo "== flavors"
 os keystone openstack flavor list -f value -c Name -c VCPUs -c RAM -c Disk
 
