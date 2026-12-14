@@ -32,13 +32,19 @@ api_servers = http://glance:9292
 
 [placement]
 region_name = RegionOne
-project_domain_name = Default
-project_name = service
+# Placement 2023.1 gates resource-provider writes on a system-scoped token.
+# The `placement` service account has `admin` on `--system all`; ask for that
+# scope here. Do NOT also set project_name/project_domain_name: keystoneauth
+# refuses to build a token scoped to both a project and the system.
+system_scope = all
 user_domain_name = Default
 auth_type = password
 username = placement
 password = ${PLACEMENT_PASS}
 auth_url = http://keystone:5000/v3
+# Prefer the internal catalog; public URLs point at nginx on the host and are
+# not reachable from inside the containers.
+valid_interfaces = internal
 
 [neutron]
 auth_url = http://keystone:5000

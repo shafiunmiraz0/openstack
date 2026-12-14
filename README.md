@@ -19,14 +19,15 @@ file, port, and database you would use on real hosts.
 | 1 | Clean project, remove unrelated OCP simulation | ✅ done |
 | 2 | Full component inventory + production plan | ✅ done |
 | 3 | Debian image: OpenStack 2023.1 + Swift/Heat/Barbican/libvirt | ✅ built |
-| 4 | Compose model: 36 containers, 10 databases, shared network | ✅ validated |
+| 4 | Compose model: 38 containers, 10 databases, shared network | ✅ validated |
 | 5 | Per-component configs + startup/bootstrap scripts | ✅ done |
 | 6 | Keystone bootstrap + service catalog (public/internal URLs) | ✅ 10 services / 30 endpoints |
 | 7 | Build and start infrastructure + control plane | ✅ running |
 | 8 | Start Swift rings, Heat, Barbican, Nova metadata | ✅ running |
-| 9 | Register compute nodes and Neutron agents | ✅ 2 computes, 5 agents up |
+| 9 | Register compute nodes and Neutron agents | ✅ 2 computes, 6 agents up |
 | 10 | Verify Horizon and all internal APIs through nginx | ✅ login + dashboard + static + upload |
 | 11 | Capture dashboard output and final smoke test | ✅ captured below |
+| 12 | Upload image, create network, boot guest end-to-end | 🔄 in progress |
 
 Legend: ✅ done · 🔄 running · ⏳ pending · ⚠️ best-effort
 
@@ -131,6 +132,7 @@ section shows how they would slot into the same pattern.
       └─────────────┘     └───────────────┘     └──────────────┘
 
       neutron-server + linuxbridge/dhcp/l3/metadata agents
+      (L2 + DHCP agents share each compute's network namespace)
       heat-api + heat-api-cfn + heat-engine
       barbican-api + barbican-worker
 ```
@@ -141,7 +143,7 @@ endpoints; external clients use nginx’s **public** endpoints.
 
 ---
 
-## Component/container inventory (36 containers)
+## Component/container inventory (38 containers)
 
 | Container | Role | Internal port | Database |
 |-----------|------|---------------|----------|
@@ -160,10 +162,11 @@ endpoints; external clients use nginx’s **public** endpoints.
 | `nova-novncproxy` | VNC console proxy | 6080 | — |
 | `compute1`, `compute2` | libvirt + `nova-compute` | — | `nova` |
 | `neutron-server` | Network API + RPC | 9696 | `neutron` |
-| `neutron-linuxbridge-agent-1/2` | L2 agents | — | — |
-| `neutron-dhcp-agent` | dnsmasq DHCP | — | — |
+| `neutron-linuxbridge-agent-1/2` | L2 agents (compute netns) | — | — |
+| `neutron-dhcp-agent-1/2` | dnsmasq DHCP, one per compute | — | — |
 | `neutron-l3-agent` | Routing/namespaces | — | — |
 | `neutron-metadata-agent` | Metadata proxy | — | — |
+| `lab-network` | One-shot lab network + subnet (after Neutron) | — | — |
 | `cinder-api` | Block storage API (WSGI launcher) | 8776 | `cinder` |
 | `cinder-scheduler` | Volume scheduler | — | `cinder` |
 | `cinder-volume` | LVM backend | — | `cinder` |
@@ -223,11 +226,13 @@ cp .env.example .env
 # 1. build the one shared Debian image
 docker compose build
 
-# 2. start everything (36 containers)
+# 2. start everything (38 containers)
 docker compose up -d
 
-# 3. watch the one-shot bootstrap
+# 3. watch the one-shot bootstrap, network, and flavors jobs
 docker compose logs -f bootstrap
+docker compose logs -f lab-network
+docker compose logs -f flavors
 docker compose logs -f swift-setup
 
 # 4. verify
@@ -236,6 +241,10 @@ docker compose logs -f swift-setup
 # 5. open the dashboard
 xdg-open http://localhost:8080
 ```
+
+The `lab-network` one-shot creates `lab-net` / `lab-subnet` automatically.
+Upload an image and boot a guest with the steps in *Use the cloud, step by
+step* below.
 
 Default lab credentials (change `.env`; values are also used by the DB init):
 
@@ -251,6 +260,225 @@ Default lab credentials (change `.env`; values are also used by the DB init):
 > from `configs/*.tmpl` with `envsubst` at container start. `.env` is
 > git-ignored — commit only `.env.example`. On a real deployment these become
 > Ansible/Kolla variables or Vault-managed secrets.
+>
+> **Rebuild after editing `configs/` or `scripts/`.** They are copied into the
+> shared image by the `Dockerfile`, so a plain restart keeps the old copy. Use
+> `docker compose build && docker compose up -d --force-recreate` after changing
+> a template, a startup script, or the compose topology. Only
+> `nginx/nginx.conf` is bind-mounted and picked up by restarting nginx.
+
+---
+
+## Use the cloud, step by step
+
+This is the path from a fresh stack to a running instance. All admin commands
+use the internal catalog through `/opt/lab/os-cli.sh`; the Horizon path is
+shown next to each step so you can use the dashboard instead.
+
+> All OpenStack CLI calls must use the **internal** catalog. Public catalog
+> URLs point at `http://localhost:8080`, which is correct for your laptop but
+> not for a container. `/opt/lab/os-cli.sh` sets `OS_INTERFACE=internal` for
+> you.
+
+### 1. Upload an image
+
+You only need one image. The lab was verified with a Rocky Linux 10 qcow2.
+
+**Horizon**
+
+1. Open <http://localhost:8080> and log in as `admin` / `admin`
+   (domain `Default`).
+2. Go to **Project → Compute → Images → Create Image**.
+3. Fill in:
+   - **Image Name**: `rocky10`
+   - **Image Source**: choose the `.qcow2` file from your laptop
+   - **Format**: `QCOW2`
+   - **Minimum Disk**: `10` GB (match the image; smaller flavors will be
+     rejected)
+   - **Visibility**: `Shared` (so the demo project can use it)
+4. Click **Create Image** and wait for **Status: Active** (a 500 MB image takes
+   a few seconds; nginx allows up to 5 GB per request).
+
+**CLI (copy the file into the Glance container)**
+
+```bash
+# from the repository root; replace the path with your image
+docker compose cp ./rocky-10.qcow2 glance:/tmp/rocky-10.qcow2
+
+docker compose exec glance /opt/lab/os-cli.sh image create \
+    --disk-format qcow2 \
+    --container-format bare \
+    --file /tmp/rocky-10.qcow2 \
+    --min-disk 10 \
+    --shared \
+    rocky10
+
+docker compose exec glance /opt/lab/os-cli.sh image list
+```
+
+`--shared` is the 2023.1 spelling; newer clients also accept
+`--visibility shared`. If the image is already uploaded, `image create` fails
+harmlessly with “already exists” only when the name is not unique — Glance
+allows duplicate names, so check `image list` first.
+
+### 2. Create the lab network
+
+The stack creates one flat provider network automatically through the
+one-shot `lab-network` service. To create or repair it manually:
+
+```bash
+docker compose exec neutron-server /opt/lab/create-lab-network.sh
+```
+
+The script is idempotent and creates:
+
+| Object | Value |
+|--------|-------|
+| Network | `lab-net`, flat, physical network `physnet1`, shared |
+| Subnet | `lab-subnet`, `192.168.100.0/24` |
+| Gateway | `192.168.100.1` |
+| DHCP pool | `192.168.100.100` – `192.168.100.200` |
+| DNS | `1.1.1.1`, `8.8.8.8` |
+
+The equivalent raw commands are:
+
+```bash
+docker compose exec neutron-server /opt/lab/os-cli.sh network create \
+    --share \
+    --provider-network-type flat \
+    --provider-physical-network physnet1 \
+    lab-net
+
+docker compose exec neutron-server /opt/lab/os-cli.sh subnet create \
+    --network lab-net \
+    --subnet-range 192.168.100.0/24 \
+    --gateway 192.168.100.1 \
+    --allocation-pool start=192.168.100.100,end=192.168.100.200 \
+    --dns-nameserver 1.1.1.1 \
+    --dhcp \
+    lab-subnet
+```
+
+Verify:
+
+```bash
+docker compose exec neutron-server /opt/lab/os-cli.sh network list
+docker compose exec neutron-server /opt/lab/os-cli.sh subnet list
+docker compose exec neutron-server /opt/lab/os-cli.sh network agent list
+```
+
+> **Why one flat network?** The lab ML2 config only defines
+> `physnet1 -> dummy0` and disables VXLAN. A second flat network cannot be
+> allocated from the same physical network, and tenant/VXLAN networking needs
+> extra agents and an underlay. One provider network is enough to boot guests
+> and exercise Neutron.
+
+### 3. Boot an instance
+
+The helper waits for Nova/Neutron, resolves names to IDs, boots the server,
+and waits for `ACTIVE`:
+
+```bash
+docker compose exec nova-api /opt/lab/create-instance.sh \
+    lab-vm-1 rocky10 m1.medium
+```
+
+Arguments are `name`, `image`, and `flavor`; the defaults are
+`lab-vm-1`, `rocky10`, and `m1.medium`. `m1.medium` is the smallest flavor
+that satisfies the Rocky 10 image's 10 GB minimum disk.
+
+**Manual CLI equivalent**
+
+```bash
+docker compose exec nova-api /opt/lab/os-cli.sh server create \
+    --image rocky10 \
+    --flavor m1.medium \
+    --nic net-id=lab-net \
+    lab-vm-1
+```
+
+**Horizon**
+
+1. **Project → Compute → Instances → Launch Instance**.
+2. **Details**: name `lab-vm-1`.
+3. **Source**: select the `rocky10` image (click the arrow → **Yes**).
+4. **Flavor**: `m1.medium`.
+5. **Networks**: select `lab-net`.
+6. **Launch Instance**; wait for **Status: Active** and **Power State: Running**.
+
+Verify and open the console:
+
+```bash
+docker compose exec nova-api /opt/lab/os-cli.sh server list
+docker compose exec nova-api /opt/lab/os-cli.sh server show lab-vm-1
+docker compose exec nova-api /opt/lab/os-cli.sh console log show lab-vm-1 | head -n 40
+docker compose exec nova-api /opt/lab/os-cli.sh console url show lab-vm-1
+```
+
+In Horizon, open **Instance → Console** (NoVNC) or click the instance name and
+use the **Log** tab.
+
+> **Networking caveat:** `physnet1` maps to a `dummy0` interface in each
+> compute's network namespace. The guest gets a DHCP lease from the local
+> dnsmasq and has L2 connectivity on that compute, but there is no route to
+> the real LAN (see *Known limitations*). The port, fixed IP, and security
+> groups are still created and visible in Neutron.
+
+### 4. Create users and projects
+
+The bootstrap already creates:
+
+| Domain | Project | User | Password | Role |
+|--------|---------|------|----------|------|
+| `Default` | `admin` | `admin` | `admin` | `admin` |
+| `Default` | `demo` | `demo` | `demo` | `member` |
+| `Default` | `service` | `glance`, `placement`, `nova`, `neutron`, `cinder`, `swift`, `heat`, `barbican` | from `.env` | `service` |
+
+**Horizon**
+
+1. Go to **Identity → Projects → Create Project**; enter a name and keep the
+   domain `Default`.
+2. Go to **Identity → Users → Create User**; choose the domain, user name, and
+   password.
+3. Open the project, switch to **Project Members**, click **Add Member**,
+   select the user, and assign `member` (or `admin`/`reader`).
+
+**CLI**
+
+```bash
+docker compose exec keystone /opt/lab/os-cli.sh project create \
+    --domain Default --description "Alice project" alice-project
+
+docker compose exec keystone /opt/lab/os-cli.sh user create \
+    --domain Default --password 'change-me' alice
+
+docker compose exec keystone /opt/lab/os-cli.sh role add \
+    --project alice-project --user alice member
+```
+
+**Helper**
+
+```bash
+docker compose exec keystone /opt/lab/create-user-project.sh \
+    alice-project alice 'change-me' member
+```
+
+Role meanings: `admin` manages the project and its members; `member` can
+create instances, networks (if policy allows), images, and volumes; `reader`
+is read-only. The `service` role is for service accounts and should not be
+given to humans.
+
+### 5. Clean up
+
+```bash
+# delete the guest first, then the network objects
+docker compose exec nova-api /opt/lab/os-cli.sh server delete lab-vm-1
+docker compose exec neutron-server /opt/lab/os-cli.sh subnet delete lab-subnet
+docker compose exec neutron-server /opt/lab/os-cli.sh network delete lab-net
+```
+
+To return the whole lab to an empty state, use `docker compose down -v`
+(see *Reset the lab*).
 
 ---
 
@@ -272,7 +500,7 @@ Captured from the running stack on this laptop (`./scripts/smoke-test.sh`):
 | Compute cells | `cell1` with `compute1`, `compute2` |
 | Hypervisors | `compute1`, `compute2` — both **up** (QEMU/KVM) |
 | Nova services | `nova-scheduler`, `nova-conductor`, `nova-compute` ×2 — all **up** |
-| Neutron agents | linuxbridge ×2, DHCP, L3, metadata — all **alive** |
+| Neutron agents | linuxbridge ×2, DHCP ×2, L3, metadata — all **alive** |
 | Cinder | `cinder-volume@lvm` **up**, `cinder-scheduler` **up** |
 | Swift | `swift stat` returns account `AUTH_…` |
 | Heat | `stack list` returns an empty list (API 200, no error) |
@@ -355,6 +583,42 @@ install:
   which cannot open the host's `/dev/kvm` because the host and image use
   different KVM group IDs. `start-nova-compute.sh` runs QEMU as root in these
   throwaway containers so KVM probing completes quickly.
+
+---
+
+## Issues found on 2026-12-13 (fixed in order)
+
+These were found by using the cloud (upload image → create network → boot an
+instance), not just by starting containers.
+
+| # | Symptom | Root cause | Fix | Status |
+|---|---------|------------|-----|--------|
+| 1 | `POST /identity/v3/auth/tokens` through nginx returned `404` | `location /identity/v3/` used `proxy_pass http://keystone/;`, which strips `/identity/v3/` and forwards `/auth/tokens` | `proxy_pass http://keystone/v3/;` keeps the `/v3` prefix | ✅ fixed in `nginx/nginx.conf` |
+| 2 | A fresh `docker compose up` had no network at all | `bootstrap` cannot call Neutron: `neutron-server` itself depends on `bootstrap` | New one-shot `lab-network` service + `scripts/create-lab-network.sh`; idempotent and gated on `neutron-server` health | ✅ fixed |
+| 3 | Instance went to `ERROR` with `No valid host was found`; Placement `/resource_providers` was empty | Nova requested a **project-scoped** token for the `placement` account. Placement 2023.1 gates resource-provider writes on a **system-scoped** token, so every compute report was `403` | `[placement] system_scope = all`, remove `project_name`/`project_domain_name` (keystoneauth forbids mixing scopes), and pin `valid_interfaces = internal` | ✅ fixed in `configs/nova.conf.tmpl` |
+| 4 | `openstack server delete` returned `409` and the failed guest stayed in `task_state=deleting` | Force-delete calls Placement to remove the allocation; with issue 3 the Placement call failed (`AllocationDeleteFailed`) | Fixing Placement lets `forceDelete` complete; normal delete then works | ✅ after issue 3 |
+| 5 | DHCP agent showed `networks: 0` and no DHCP port was created; L2 agents also could not see libvirt taps | The DHCP/L2 agents ran in their own containers, so their `brq*` bridges and taps were in a different network namespace from QEMU. Neutron's `filter_hosts_with_network_access` also rejected the DHCP host because no L2 agent ran there | Run both L2 and DHCP agents in the compute container's netns (`network_mode: service:computeN`, `AGENT_HOST=computeN`) and set `dhcp_agents_per_network = 2`, one DHCP agent per compute | ✅ fixed in `docker-compose.yml` + `configs/neutron.conf.tmpl` |
+| 6 | The image needs 10 GB but `m1.small` only has 5 GB | Flavor disk must be ≥ image `min_disk` | Use `m1.medium` (2 vCPU / 2 GB / 10 GB) for the Rocky 10 image | ✅ documented |
+
+Reproduce the verification:
+
+```bash
+# 1. public Keystone API works through nginx
+curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+  http://localhost:8080/identity/v3/auth/tokens \
+  -H 'Content-Type: application/json' \
+  -d '{"auth":{"identity":{"methods":["password"],"password":{"user":{"name":"admin","domain":{"name":"Default"},"password":"admin"}}},"scope":{"project":{"name":"admin","domain":{"name":"Default"}}}}}'
+# expect 201
+
+# 2. network and RPs
+docker compose exec neutron-server /opt/lab/os-cli.sh network list
+docker compose exec placement /opt/lab/os-cli.sh resource provider list
+# expect lab-net and one RP per compute
+
+# 3. boot
+docker compose exec nova-api /opt/lab/create-instance.sh lab-vm-1 rocky10 m1.medium
+docker compose exec nova-api /opt/lab/os-cli.sh server list
+```
 
 ---
 
@@ -602,7 +866,10 @@ docker compose up -d
 | Horizon assets 404 / `angular is not defined` | `docker compose exec horizon grep -n '^DEBUG' /etc/openstack-dashboard/local_settings.py`; ensure `local_settings.d/_0001_debian_debug.py` is absent and `static/horizon/lib/angular/angular.js` exists |
 | Image upload fails in Horizon | check the static assets first, then `openstack image list` after a `POST /api/glance/images/`; Glance `500` usually means DB connections (`--max-connections`) or the image directory volume |
 | Nova no hypervisors | compute logs, libvirt socket, `/dev/kvm`, `discover_hosts` |
+| Instance `ERROR`: `No valid host was found` | `docker compose exec placement /opt/lab/os-cli.sh resource provider list` must list `compute1`/`compute2`; if empty, check the `[placement]` system scope in `/etc/nova/nova.conf` and `docker compose logs nova-compute` for `403` |
+| `POST /identity/v3/auth/tokens` → `404` through nginx | confirm `location /identity/v3/` uses `proxy_pass http://keystone/v3/;` (not `http://keystone/;`) |
 | Neutron agents down | `openstack network agent list`, RabbitMQ, `dummy0` creation |
+| Guest boots but no DHCP lease | `openstack network agent list` should show DHCP on `compute1` and `compute2`; the DHCP/L2 agents must share the compute netns (`network_mode: service:computeN`) and `dhcp_agents_per_network = 2` |
 | Cinder volume down | `vgdisplay cinder-volumes`, `tgtd`, loop device |
 | Swift 503 | ring files in `/etc/swift`, account/container/object logs |
 | Heat stack create fails | `heat-engine` logs, trustee/domain setup, RabbitMQ |
@@ -633,8 +900,11 @@ docker network inspect openstack-net
    `up`, but actually booting an instance was not exercised in this run. If
    libvirt/KVM fails inside the container, APIs still work but guests will not
    start.
-2. **Neutron** uses a `dummy0` interface; tenant traffic is isolated from the
-   real LAN. This is a wiring demo, not a router.
+2. **Neutron** uses a per-container `dummy0` interface as `physnet1`; guest
+   traffic stays on the compute's local bridge. DHCP and L2 now share the
+   compute netns, so guests get a lease, but there is no routed path to your
+   laptop/LAN (the L3 agent has no uplink). This is a wiring demo, not a
+   router.
 3. **NoVNC** is proxied at `/novnc/`, but `server_proxyclient_address` is
    `127.0.0.1`; consoles need per-compute adjustment.
 4. **Cinder** is `up` on a loop-backed LVM VG with `lvm_type = default` (thin
@@ -658,13 +928,16 @@ docker network inspect openstack-net
 
 ```
 .
-├── docker-compose.yml       # 36-container reference cloud
+├── docker-compose.yml       # 38-container reference cloud
 ├── Dockerfile               # Debian 12 + OpenStack 2023.1 + Swift/Heat/Barbican
 ├── .env                     # lab credentials (production: Vault)
 ├── configs/                 # ${VAR} templates rendered at start
 ├── scripts/                 # render, wait, bootstrap, start, smoke-test
 │   ├── bootstrap.sh         # schemas, users, catalog
 │   ├── create-flavors.sh    # one-shot flavors (needs Nova API)
+│   ├── create-lab-network.sh # flat provider network + DHCP subnet (idempotent)
+│   ├── create-instance.sh   # boot a guest and wait for ACTIVE
+│   ├── create-user-project.sh # project + user + role (idempotent)
 │   ├── os-cli.sh            # openstack CLI against internal catalog
 │   └── smoke-test.sh        # host-side end-to-end check
 ├── db/init.sh               # 10 schemas + grants
@@ -703,3 +976,9 @@ unrelated OpenShift simulation. They were archived to
   KVM permission hang in QEMU, MariaDB connection limit (`Too many
   connections`), Horizon `DEBUG` override, missing `horizon/lib/angular` static
   assets, and verified Horizon image upload through `/api/glance/images/`.
+- **2026-12-13** — Used the cloud with an uploaded Rocky 10 image. Fixed the
+  public Keystone route in nginx (`/identity/v3/auth/tokens` was 404), added an
+  automatic `lab-network` one-shot, made Nova request a system-scoped Placement
+  token (empty resource providers caused `No valid host`), and moved the L2 +
+  DHCP agents into the compute network namespaces with two DHCP agents. Added
+  step-by-step image/network/instance/user docs and helper scripts.

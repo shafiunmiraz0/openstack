@@ -6,6 +6,11 @@ auth_strategy = keystone
 state_path = /var/lib/neutron
 log_dir = /var/log/neutron
 
+# The lab runs one DHCP agent per compute so each compute can serve its local
+# brq* bridge. Both agents must host the shared lab-net.
+dhcp_agents_per_network = 2
+network_auto_schedule = true
+
 [api]
 
 [keystone_authtoken]

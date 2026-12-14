@@ -38,7 +38,15 @@ echo "GET /auth/login/ -> $code"
 grep -o '<title>[^<]*</title>' /tmp/horizon-login.html 2>/dev/null | head -n1
 
 echo
-echo "== keystone token"
+echo "== keystone token (public endpoint through nginx)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 \
+    -X POST "$BASE/identity/v3/auth/tokens" \
+    -H 'Content-Type: application/json' \
+    -d "{\"auth\":{\"identity\":{\"methods\":[\"password\"],\"password\":{\"user\":{\"name\":\"admin\",\"domain\":{\"name\":\"Default\"},\"password\":\"${ADMIN_PASSWORD}\"}}},\"scope\":{\"project\":{\"name\":\"admin\",\"domain\":{\"name\":\"Default\"}}}}}")
+echo "POST /identity/v3/auth/tokens -> $code"
+
+echo
+echo "== keystone token (internal catalog)"
 os keystone openstack token issue -f value -c id | cut -c1-24
 
 echo
@@ -47,10 +55,20 @@ os keystone openstack service list -f value -c Name -c Type | sort
 echo "endpoints: $(os keystone openstack endpoint list -f value -c ID | wc -l)"
 
 echo
+echo "== placement resource providers"
+os placement openstack resource provider list -f value \
+    -c uuid -c name 2>/dev/null || true
+
+echo
 echo "== compute"
 os nova-api nova-manage cell_v2 list_hosts
 os nova-api openstack hypervisor list
 os nova-api openstack compute service list -f value -c Binary -c Host -c State 2>/dev/null || true
+
+echo
+echo "== networks and servers"
+os neutron-server openstack network list -f value -c ID -c Name -c Subnets 2>/dev/null || true
+os nova-api openstack server list -f value -c ID -c Name -c Status -c Networks 2>/dev/null || true
 
 echo
 echo "== network agents"

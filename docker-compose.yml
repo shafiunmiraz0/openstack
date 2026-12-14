@@ -14,6 +14,17 @@ x-common: &common
     - openstack
   restart: unless-stopped
 
+# Same image/env, but no network of its own. Used by the Neutron agents that
+# share a compute container's network namespace (network_mode: service:...).
+x-common-shared-netns: &common-shared-netns
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: openstack-lab/debian-antelope:latest
+  env_file:
+    - .env
+  restart: unless-stopped
+
 # "Everything except the bootstrap/keystone/DB layers"
 x-ready: &ready
   depends_on:
@@ -262,9 +273,17 @@ services:
       timeout: 5s
       retries: 30
 
+  # The L2 and DHCP agents MUST share the compute container's network
+  # namespace. A private netns per container (the obvious Compose layout)
+  # creates brq*/tap devices where libvirt cannot see them, so Nova fails to
+  # plug the instance VIF. `network_mode: service:computeN` puts the agent on
+  # the compute netns; AGENT_HOST keeps the Neutron host name stable
+  # (`hostname` cannot be combined with a container network mode).
   neutron-linuxbridge-agent-1:
-    <<: [*common, *ready, *agent]
-    hostname: compute1
+    <<: [*common-shared-netns, *ready, *agent]
+    network_mode: "service:compute1"
+    environment:
+      AGENT_HOST: compute1
     command:
       - /opt/lab/start-neutron-agent.sh
       - neutron-linuxbridge-agent
@@ -275,12 +294,16 @@ services:
     depends_on:
       bootstrap:
         condition: service_completed_successfully
+      compute1:
+        condition: service_started
       neutron-server:
         condition: service_started
 
   neutron-linuxbridge-agent-2:
-    <<: [*common, *ready, *agent]
-    hostname: compute2
+    <<: [*common-shared-netns, *ready, *agent]
+    network_mode: "service:compute2"
+    environment:
+      AGENT_HOST: compute2
     command:
       - /opt/lab/start-neutron-agent.sh
       - neutron-linuxbridge-agent
@@ -291,12 +314,19 @@ services:
     depends_on:
       bootstrap:
         condition: service_completed_successfully
+      compute2:
+        condition: service_started
       neutron-server:
         condition: service_started
 
-  neutron-dhcp-agent:
-    <<: [*common, *ready, *agent]
-    hostname: neutron-dhcp-agent
+  # One DHCP agent per compute, each on the compute netns so its dnsmasq tap
+  # lands on the same brq* bridge as the instance. dhcp_agents_per_network=2
+  # lets both agents serve the same network.
+  neutron-dhcp-agent-1:
+    <<: [*common-shared-netns, *ready, *agent]
+    network_mode: "service:compute1"
+    environment:
+      AGENT_HOST: compute1
     command:
       - /opt/lab/start-neutron-agent.sh
       - neutron-dhcp-agent
@@ -307,6 +337,32 @@ services:
     depends_on:
       bootstrap:
         condition: service_completed_successfully
+      compute1:
+        condition: service_started
+      neutron-linuxbridge-agent-1:
+        condition: service_started
+      neutron-server:
+        condition: service_started
+
+  neutron-dhcp-agent-2:
+    <<: [*common-shared-netns, *ready, *agent]
+    network_mode: "service:compute2"
+    environment:
+      AGENT_HOST: compute2
+    command:
+      - /opt/lab/start-neutron-agent.sh
+      - neutron-dhcp-agent
+      - --config-file
+      - /etc/neutron/neutron.conf
+      - --config-file
+      - /etc/neutron/dhcp_agent.ini
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      compute2:
+        condition: service_started
+      neutron-linuxbridge-agent-2:
+        condition: service_started
       neutron-server:
         condition: service_started
 
@@ -340,6 +396,23 @@ services:
       bootstrap:
         condition: service_completed_successfully
       neutron-server:
+        condition: service_started
+
+  # One-shot: create the flat provider network and DHCP subnet. It cannot live
+  # in bootstrap because neutron-server only starts after bootstrap completes.
+  lab-network:
+    <<: [*common, *ready]
+    hostname: lab-network
+    command: ["/opt/lab/create-lab-network.sh"]
+    restart: "no"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      neutron-server:
+        condition: service_healthy
+      neutron-dhcp-agent-1:
+        condition: service_started
+      neutron-dhcp-agent-2:
         condition: service_started
 
   # -------------------------------------------------------------------------
